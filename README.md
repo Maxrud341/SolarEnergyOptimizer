@@ -1,6 +1,12 @@
 # SolarEnergyOptimizer
 
-Интеллектуальная система управления микросетью (**Microgrid B2G Arbitrage EMS**) для частного дома с солнечной электростанцией (СЭС) и накопителем электроэнергии (АКБ 10 кВт⋅ч) в Чехии. Система оптимизирует работу СЭС в условиях почасового биржевого спотового тарифа (OTE Day-Ahead Market) и пофазного чешского учета (Fázové měření).
+Интеллектуальная система управления микросетью (**Microgrid B2G Arbitrage EMS**) для частного дома с солнечной электростанцией (СЭС) и накопителем электроэнергии в Чехии. Оптимизирует работу инвертора на почасовом и 15-минутном спотовом рынке (OTE Day-Ahead Market).
+
+> [!IMPORTANT]
+> **Актуальная рабочая версия алгоритма — Arbitrage V3:**
+> * **Бэктест-референс:** [src/optimizer_arbitrage_v3.py](src/optimizer_arbitrage_v3.py) (`pytest tests/test_optimizer_arbitrage_v3.py`)
+> * **Боевая Real-Time система (Raspberry Pi + MQTT + HTML5 Canvas дашборд):** [real_time/README.md](real_time/README.md) (`pytest tests/test_realtime.py`)
+> * *(Файл `src/optimizer_arbitrage_v4.py` оставлен как архивный эксперимент и в работе не используется.)*
 
 ---
 

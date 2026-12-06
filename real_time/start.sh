@@ -27,8 +27,8 @@ nohup python3 mqtt_service.py > mqtt.log 2>&1 &
 MQTT_PID=$!
 echo "    MQTT Service started with PID: $MQTT_PID (Log: mqtt.log)"
 
-echo "==> Starting Streamlit Real-Time Dashboard..."
-nohup streamlit run visualizer_realtime.py --server.port 8501 --server.address 0.0.0.0 > visualizer.log 2>&1 &
+echo "==> Starting High-FPS Real-Time Web Visualizer..."
+nohup python3 visualizer_realtime.py --port 8501 --host 0.0.0.0 > visualizer.log 2>&1 &
 VIS_PID=$!
 echo "    Visualizer started with PID: $VIS_PID (Log: visualizer.log)"
 

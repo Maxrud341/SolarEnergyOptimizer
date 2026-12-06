@@ -20,26 +20,27 @@ else:
 
 
 # =====================================================================
-# 1. Hardware Calibration: Fox-ESS HV2600 HS 10.4 Battery
+# 1. Hardware Calibration (Configurable via real_time/.env)
 # =====================================================================
 
-BATTERY_CAPACITY_KWH: float = 10.24
-SOC_MIN: float = 0.20          # 20% minimum depth of discharge (DoD 80%)
-SOC_MAX: float = 1.00          # 100% maximum charge limit
-BATTERY_POWER_MAX_KW: float = 5.0  # 5.0 kW continuous charge/discharge rating
-BATTERY_POWER_MAX_W: float = 5000.0
+SYSTEM_NAME: str = os.getenv("SYSTEM_NAME", "Deye 10 kW | 30 kWh")
+BATTERY_CAPACITY_KWH: float = float(os.getenv("BATTERY_CAPACITY_KWH", "30.0"))
+SOC_MIN: float = float(os.getenv("SOC_MIN", "0.20"))          # 20% minimum depth of discharge
+SOC_MAX: float = float(os.getenv("SOC_MAX", "1.00"))          # 100% maximum charge limit
+BATTERY_POWER_MAX_KW: float = float(os.getenv("BATTERY_POWER_MAX_KW", "10.0"))  # Inverter continuous charge/discharge rating
+BATTERY_POWER_MAX_W: float = BATTERY_POWER_MAX_KW * 1000.0
 
-EFFICIENCY_CHARGE: float = 0.975
-EFFICIENCY_DISCHARGE: float = 0.975
+EFFICIENCY_CHARGE: float = float(os.getenv("EFFICIENCY_CHARGE", "0.975"))
+EFFICIENCY_DISCHARGE: float = float(os.getenv("EFFICIENCY_DISCHARGE", "0.975"))
 ROUNDTRIP_EFFICIENCY: float = EFFICIENCY_CHARGE * EFFICIENCY_DISCHARGE  # ~95.06%
 
-DEGRADATION_COST_CZK_PER_KWH: float = 0.20  # LFP cell aging cost (~6000 cycles)
+DEGRADATION_COST_CZK_PER_KWH: float = float(os.getenv("DEGRADATION_COST_CZK_PER_KWH", "0.20"))  # LFP cell aging cost
 
 # Czech spot electricity market tariff structure
-IMPORT_FEE_CZK_PER_KWH: float = 1.80   # Czech distribution grid fee (ČEZ/EG.D)
-VAT_RATE: float = 0.21                 # Czech VAT (DPH 21%)
-EXPORT_FEE_CZK_PER_KWH: float = 0.45   # Trader export deduction fee
-GRID_LIMIT_KW: float = 10.0            # Point of Common Coupling (PCC) physical limit
+IMPORT_FEE_CZK_PER_KWH: float = float(os.getenv("IMPORT_FEE_CZK_PER_KWH", "1.80"))   # Czech distribution grid fee (ČEZ/EG.D)
+VAT_RATE: float = float(os.getenv("VAT_RATE", "0.21"))                               # Czech VAT (DPH 21%)
+EXPORT_FEE_CZK_PER_KWH: float = float(os.getenv("EXPORT_FEE_CZK_PER_KWH", "0.45"))   # Trader export deduction fee
+GRID_LIMIT_KW: float = float(os.getenv("GRID_LIMIT_KW", "10.0"))                     # Point of Common Coupling (PCC) physical limit
 
 # Mathematical Optimization (MPC & Safety Margins)
 MPC_HORIZON_HOURS: int = 24
@@ -55,8 +56,8 @@ ALLOW_CURTAILMENT: bool = True
 # 2. Solar Photovoltaic (PV) Plant Constants
 # =====================================================================
 
-PV_CAPACITY_KWP: float = 6.0    # Nominal peak solar array rating (kWp)
-PV_PERFORMANCE_RATIO: float = 0.82  # System balance derating (inverter, wiring, soiling)
+PV_CAPACITY_KWP: float = float(os.getenv("PV_CAPACITY_KWP", "10.0"))    # Nominal peak solar array rating (kWp)
+PV_PERFORMANCE_RATIO: float = float(os.getenv("PV_PERFORMANCE_RATIO", "0.82"))  # System balance derating
 PV_TEMP_COEFF_PER_C: float = -0.0038  # Power loss above 25°C cell temperature (-0.38%/°C)
 
 
@@ -101,13 +102,20 @@ class CzechCommand:
 
 class CzechReason:
     LOW_PRICE = "Nízká / záporná cena elektřiny"
+    CHARGE_GRID_NORMAL = "Arbitrážní přednabití (výhodný nákup)"
+    CHARGE_GRID_BOOST = "Boost nabíjení: plný volný výkon sítě"
+    CHARGE_GRID_TAPER = "Dobíjení před limitem: omezení výkonu před stopem"
+    TARGET_SOC_REACHED = "Cílové SoC dosaženo (rezerva pro FVE / konec nabíjení)"
     HIGH_PRICE = "Vysoká cena (arbitrážní prodej do sítě)"
+    B2G_BELOW_HURDLE = "Výkup pod nákladem baterie (krytí jen spotřeby domu)"
     HOME_SAVING = "Úspora nákupu (pokrytí domácí spotřeby)"
+    PEAK_RESERVATION = "Rezervace baterie pro nadcházející cenovou špičku"
     PV_SURPLUS = "Ukládání přebytku sluneční výroby"
-    SELL_SURPLUS = "Baterie je plná (100%), prodej přebytku FVE do sítě"
-    BATTERY_PROTECT_MIN = "Ochrana baterie: dosažen limit vybití (SoC 20%)"
-    BATTERY_PROTECT_MAX = "Ochrana baterie: plně nabito (SoC 100%)"
-    STANDBY_SCHEDULE = "Udržování kapacity pro dražší večerní hodiny"
+    SELL_SURPLUS = "Omezení / přetok: baterie je plná (100%), prodej přebytku FVE"
+    NEG_PRICE_CURTAIL = "Omezení přetoků: záporná výkupní cena"
+    BATTERY_PROTECT_MIN = f"Ochrana baterie: dosažen limit vybití (SoC {int(SOC_MIN * 100)}%)"
+    BATTERY_PROTECT_MAX = f"Ochrana baterie: plně nabito (SoC {int(SOC_MAX * 100)}%)"
+    STANDBY_SCHEDULE = "Udržování kapacity pro dražší hodiny"
     FAILSAFE_TIMEOUT = "Bezpečnostní režim: ztráta telemetrie (> 5 min)"
     MANUAL_OVERRIDE = "Manuální zásah operátora"
 

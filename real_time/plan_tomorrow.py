@@ -152,6 +152,10 @@ def get_tomorrow_plan(target_date: dt.date | None = None) -> None:
         cmd = a.command
         pwr = a.target_power_w
         reason = a.reason
+        if a.charge_mode == "MAX":
+            reason = f"[MAX] {reason}"
+        elif a.charge_mode == "TARGET":
+            reason = f"[CÍL] {reason}"
         soc = a.planned_end_soc_pct
         price = spot_prices[idx]
         t_slot_start = row["start"]
@@ -202,12 +206,11 @@ def get_tomorrow_plan(target_date: dt.date | None = None) -> None:
         print(f"{s_str} - {e_str} | {p_str:>9s}   | {cmd_str:26s} | {soc:6.1f}% | {reason}")
 
     print("-" * 115)
-    print("💡 Адаптивная стратегия управления рисками (Adaptive Stochastic Risk MPC):")
-    print("  • Дозаряд из сети (в любое время суток): разрешен и ночью, и днем в дешевых долинах спота,")
-    print("    если экономический спред до пика окупает покупку, КПД инвертора и деградацию (Newsvendor q* > 0).")
-    print("  • Защита от вытеснения солнца (Headroom): объем закупки из сети динамически ограничен прогнозом генерации")
-    print("    и энтропией облачности R_solar(t), гарантируя свободное место в батарее под бесплатную энергию солнца.")
-    print("  • Пиковые часы: батарея закрывает потребление дома или экспортирует в сеть при максимальных ценах OTE.")
+    print("💡 Стратегия управления Arbitrage V3 (ML + Динамический Headroom + Closed-Loop Boost):")
+    print("  • Динамический буст в реальном времени: при низкой нагрузке дома добирает заряд АКБ до полного")
+    print("    свободного лимита сети (GRID_LIMIT − Дом + FVE), с автоматическим стопом перед 100% SoC.")
+    print("  • Защита от вытеснения солнца: резервирует место под бесплатную энергию солнца внутри дневного окна.")
+    print("  • Пиковые часы: закрывает потребление дома или продает в сеть с проверкой порога окупаемости WACSE.")
     print("=" * 80)
 
 

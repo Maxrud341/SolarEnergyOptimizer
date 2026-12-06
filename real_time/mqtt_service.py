@@ -284,12 +284,14 @@ class MQTTRealtimeService:
                 power_w=cmd_payload["vykon_w"],
                 reason=step_res.effective_reason,
                 profit_step_czk=step_res.profit_step_czk,
+                omezeno_w=step_res.omezeno_w,
             )
 
             # 6. Concise terminal log
             profit_sign = "+" if step_res.profit_step_czk >= 0 else ""
+            omezeno_tag = f" | Omezeno: {step_res.omezeno_w:.0f}W" if step_res.omezeno_w > 10.0 else ""
             logger.info(
-                "[%s] Spot: %.2f CZK | Home: %4.0fW | PV: %4.0fW | SoC: %4.1f%% -> %4.1f%% | Příkaz: %-21s (%4dW) | %s%.3f CZK",
+                "[%s] Spot: %.2f CZK | Home: %4.0fW | PV: %4.0fW | SoC: %4.1f%% -> %4.1f%% | Příkaz: %-21s (%5dW)%s | %s%.3f CZK | %s",
                 time_str,
                 price_czk,
                 p_home_w,
@@ -298,8 +300,10 @@ class MQTTRealtimeService:
                 step_res.new_sim_soc,
                 step_res.effective_command,
                 cmd_payload["vykon_w"],
+                omezeno_tag,
                 profit_sign,
                 step_res.profit_step_czk,
+                step_res.effective_reason,
             )
 
     def _watchdog_loop(self) -> None:

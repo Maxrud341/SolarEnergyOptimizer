@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 try:
     from real_time.config import (
+        ALLOW_CURTAILMENT,
         BATTERY_CAPACITY_KWH,
         BATTERY_POWER_MAX_W,
         CzechCommand,
@@ -18,11 +19,16 @@ try:
         DEGRADATION_COST_CZK_PER_KWH,
         EFFICIENCY_CHARGE,
         EFFICIENCY_DISCHARGE,
+        EXPORT_FEE_CZK_PER_KWH,
+        GRID_LIMIT_KW,
+        IMPORT_FEE_CZK_PER_KWH,
         SOC_MAX,
         SOC_MIN,
+        VAT_RATE,
     )
 except ImportError:
     from config import (
+        ALLOW_CURTAILMENT,
         BATTERY_CAPACITY_KWH,
         BATTERY_POWER_MAX_W,
         CzechCommand,
@@ -30,8 +36,12 @@ except ImportError:
         DEGRADATION_COST_CZK_PER_KWH,
         EFFICIENCY_CHARGE,
         EFFICIENCY_DISCHARGE,
+        EXPORT_FEE_CZK_PER_KWH,
+        GRID_LIMIT_KW,
+        IMPORT_FEE_CZK_PER_KWH,
         SOC_MAX,
         SOC_MIN,
+        VAT_RATE,
     )
 
 
@@ -39,12 +49,13 @@ except ImportError:
 class BatteryStepResult:
     """Outcome of a single dynamic simulation step."""
 
-    new_sim_soc: float         # In percent [20.0, 100.0]
+    new_sim_soc: float         # In percent [SOC_MIN*100, SOC_MAX*100]
     p_bat_w: float             # Actual battery power (positive = discharging, negative = charging)
     p_grid_w: float            # Actual grid exchange (positive = export/sell, negative = import/buy)
     effective_command: str     # Command actually executed (or downgraded by protection)
     effective_reason: str      # Explanation
     profit_step_czk: float     # Step net profit or financial balance (CZK)
+    omezeno_w: float = 0.0     # Solar surplus overflow sold due to full battery or curtailed (W)
 
 
 class FoxEssBatterySimulator:
@@ -96,22 +107,24 @@ class FoxEssBatterySimulator:
         # 1. Evaluate Inverter Commands
         # -------------------------------------------------------------
         if command == CzechCommand.CHARGE_GRID:
-            # Force grid charge
+            # Force grid charge (never exceed GRID_LIMIT_KW at meter)
             requested_w = min(self.max_power_w, target_power_w if target_power_w > 0 else self.max_power_w)
-            # Max electrical power that can be absorbed before hitting 100% SoC
             max_absorbable_w = (headroom_charge_kwh / (dt_hours * EFFICIENCY_CHARGE)) * 1000.0
-            actual_w = min(requested_w, max_absorbable_w)
+            max_grid_ch_w = max(0.0, GRID_LIMIT_KW * 1000.0 - p_home_w + p_pv_w)
+            actual_w = min(requested_w, max_absorbable_w, max_grid_ch_w)
 
             if actual_w <= 10.0:
                 effective_command = CzechCommand.STANDBY
-                effective_reason = CzechReason.BATTERY_PROTECT_MAX
+                effective_reason = CzechReason.BATTERY_PROTECT_MAX if max_absorbable_w <= 10.0 else CzechReason.STANDBY_SCHEDULE
                 p_bat_w = 0.0
             else:
                 p_bat_w = -actual_w  # Negative = charging
-                if price_czk_kwh < 0:
+                if reason:
+                    effective_reason = reason
+                elif price_czk_kwh < 0:
                     effective_reason = CzechReason.LOW_PRICE
                 else:
-                    effective_reason = "Arbitrážní přednabití (výhodný nákup)" 
+                    effective_reason = CzechReason.CHARGE_GRID_NORMAL
 
         elif command == CzechCommand.DISCHARGE_GRID:
             # Arbitrage export to grid
@@ -126,7 +139,7 @@ class FoxEssBatterySimulator:
                 p_bat_w = 0.0
             else:
                 p_bat_w = actual_w  # Positive = discharging
-                effective_reason = CzechReason.HIGH_PRICE
+                effective_reason = reason if reason else CzechReason.HIGH_PRICE
 
         elif command == CzechCommand.COVER_HOME:
             # Self-consumption: cover house load
@@ -137,7 +150,7 @@ class FoxEssBatterySimulator:
 
             if actual_w > 10.0:
                 p_bat_w = actual_w
-                effective_reason = CzechReason.HOME_SAVING
+                effective_reason = reason if reason else CzechReason.HOME_SAVING
             elif p_pv_w > p_home_w:
                 surplus_w = p_pv_w - p_home_w
                 if headroom_charge_kwh > 0.01:
@@ -155,7 +168,7 @@ class FoxEssBatterySimulator:
                         effective_reason = CzechReason.SELL_SURPLUS
                     else:
                         effective_command = CzechCommand.STANDBY
-                        effective_reason = "Omezení přetoků: záporná výkupní cena"
+                        effective_reason = CzechReason.NEG_PRICE_CURTAIL
             else:
                 effective_command = CzechCommand.STANDBY
                 effective_reason = (
@@ -173,7 +186,7 @@ class FoxEssBatterySimulator:
 
             if actual_w > 10.0:
                 p_bat_w = -actual_w
-                effective_reason = CzechReason.PV_SURPLUS
+                effective_reason = reason if reason else CzechReason.PV_SURPLUS
             else:
                 # Battery full (100%) - if price >= 0, sell solar surplus to grid!
                 p_bat_w = 0.0
@@ -196,7 +209,7 @@ class FoxEssBatterySimulator:
                 effective_reason = CzechReason.SELL_SURPLUS
             else:
                 effective_command = CzechCommand.STANDBY
-                effective_reason = "Omezení přetoků: záporná výkupní cena"
+                effective_reason = CzechReason.NEG_PRICE_CURTAIL
 
         else:  # STANDBY or idle
             effective_command = CzechCommand.STANDBY
@@ -226,22 +239,51 @@ class FoxEssBatterySimulator:
         # 3. Electrical Power Balance at Grid Meter
         # P_grid = P_pv + P_bat - P_home (positive = export/sell, negative = import/buy)
         # -------------------------------------------------------------
-        p_grid_w = p_pv_w + p_bat_w - p_home_w
+        p_grid_raw_w = p_pv_w + p_bat_w - p_home_w
+
+        # Curtailment & full-battery overflow tracking (omezeno_w)
+        p_sell_eff = price_czk_kwh - EXPORT_FEE_CZK_PER_KWH
+        p_buy_eff = (price_czk_kwh + IMPORT_FEE_CZK_PER_KWH) * (1.0 + VAT_RATE)
+        grid_limit_w = GRID_LIMIT_KW * 1000.0
+        omezeno_w = 0.0
+
+        if p_grid_raw_w > 0:
+            if p_sell_eff < 0 and ALLOW_CURTAILMENT:
+                p_grid_w = 0.0
+                omezeno_w = p_grid_raw_w
+            else:
+                if p_grid_raw_w > grid_limit_w and ALLOW_CURTAILMENT:
+                    omezeno_w += p_grid_raw_w - grid_limit_w
+                    p_grid_w = grid_limit_w
+                else:
+                    p_grid_w = p_grid_raw_w
+
+                # Record solar surplus sold to grid because the battery is full in omezeno
+                if (
+                    effective_command == CzechCommand.SELL_PV
+                    or effective_reason == CzechReason.SELL_SURPLUS
+                    or (p_pv_w > p_home_w and p_bat_w <= 0.0 and self.soc >= (self.soc_max - 0.25))
+                ):
+                    omezeno_w += p_grid_w
+        else:
+            p_grid_w = p_grid_raw_w
 
         # -------------------------------------------------------------
-        # 4. Financial Step Calculation
+        # 4. Financial Step Calculation with Exact Czech Tariffs
         # -------------------------------------------------------------
         grid_kwh = (p_grid_w / 1000.0) * dt_hours
         degradation_cost = throughput_kwh * DEGRADATION_COST_CZK_PER_KWH
 
         if grid_kwh > 0:
-            # Selling to grid at spot price
-            financial_gain = grid_kwh * price_czk_kwh
+            # Selling to grid: spot minus export fee
+            revenue_sell = grid_kwh * p_sell_eff
+            cost_buy = 0.0
         else:
-            # Buying from grid at spot price (cost is negative)
-            financial_gain = grid_kwh * price_czk_kwh
+            # Buying from grid: (spot + 1.80) * 1.21 VAT
+            revenue_sell = 0.0
+            cost_buy = abs(grid_kwh) * p_buy_eff
 
-        step_net_profit = financial_gain - degradation_cost
+        step_net_profit = revenue_sell - cost_buy - degradation_cost
 
         return BatteryStepResult(
             new_sim_soc=self.soc,
@@ -250,4 +292,5 @@ class FoxEssBatterySimulator:
             effective_command=effective_command,
             effective_reason=effective_reason,
             profit_step_czk=round(step_net_profit, 4),
+            omezeno_w=round(omezeno_w, 1),
         )
