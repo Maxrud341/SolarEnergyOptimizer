@@ -1,9 +1,9 @@
-# ⚡ Real-Time Microgrid & MQTT Control Subsystem (Arbitrage V3)
+# ⚡ Real-Time Microgrid & MQTT Control Subsystem (Arbitrage V4 / Production)
 
 Автономный модуль реального времени (**Production Real-Time**) для оптимизации СЭС и АКБ на спотовом рынке OTE ČR через MQTT (Raspberry Pi).
 
 > **Для нового чата / AI-ассистента (Architecture Handover):**  
-> Весь рабочий контур базируется строго на **Arbitrage V3** (`src/optimizer_arbitrage_v3.py`, портирован и развит в `real_time/`). Версия `optimizer_arbitrage_v4.py` в проекте — архивный эксперимент, в продакшене **НЕ используется**.  
+> Боевой контур `real_time/` вырос из `Arbitrage V3` (`src/optimizer_arbitrage_v3.py`), а его актуальный оффлайн бэктест-референс со всеми улучшениями (причинные лаги ML, буферы `1.15 / 0.80`, режимы `MAX/TARGET`, резерв `STANDBY` перед пиками `COVER_HOME`) оформлен как основной алгоритм **Arbitrage V4** ([`src/optimizer_arbitrage_v4.py`](../src/optimizer_arbitrage_v4.py), документация: [`docs/OPTIMIZER_ARBITRAGE_V4.md`](../docs/OPTIMIZER_ARBITRAGE_V4.md)).  
 > Перед правками прогоняйте `pytest tests/test_realtime.py` (быстро) и `pytest` (полный набор).
 
 ---
@@ -42,6 +42,7 @@ real_time/
 * `SOC_MIN`: `0.20` (`20%`), `SOC_MAX`: `1.00` (`100%`)
 * `EFFICIENCY_CHARGE = 0.975`, `EFFICIENCY_DISCHARGE = 0.975` (круг ~`95.06%`)
 * `DEGRADATION_COST_CZK_PER_KWH = 0.20` CZK/кВт⋅ч
+* `FORECAST_LOAD_SAFETY_FACTOR = 1.15`, `FORECAST_PV_SAFETY_FACTOR = 0.80` (буферы риска на прогнозы нагрузки `+15%` и PV `-20%` перед LP)
 
 **Чешские тарифы (встроены и в LP, и в `battery_sim.py`):**
 * **Покупка из сети:** $P_{\text{buy}} = (\text{spot} + 1.80) \times 1.21$ (дистрибуция + 21% DPH)
@@ -56,8 +57,9 @@ real_time/
 ### Уровень 1: Прогноз + 24ч Линейный Оптимизатор (`lp_optimizer.py`)
 
 1. **ML-прогноз нагрузки дома (`ForecasterEngineArbitrageV3`):**
-   * Раз в 24 часа обучает `HistGradientBoostingRegressor` (с fallback на Ridge) на последних 168 часах из SQLite (`get_hourly_telemetry_history(168)`).
-   * Признаки (`FEATURES_LOAD`): циклические время суток/день недели/месяц, `is_weekend`, погода, лаги (`lag_24`, `lag_48`, `lag_168`, `rolling_24`).
+   * Раз в 24 часа обучает `HistGradientBoostingRegressor` (с fallback на Ridge) на последних 168 часах из SQLite (`get_hourly_telemetry_history(168)` — неполные граничные/текущий часы с `dt_h < 0.75` автоматически исключаются при наличии полных часов).
+   * Признаки (`FEATURES_LOAD`): циклические время суток/день недели/месяц, `is_weekend`, погода, лаги (`lag_24`, `lag_48`, `lag_168`, `rolling_24`). Движок кэширует почасовую историю (`update_history_context`) на каждом цикле MPC и автоматически подставляет реальные лаги при инференсе (`predict_load`).
+   * Перед передачей в солвер (`controller.py` и `visualizer_realtime.py`) применяются коэффициенты безопасности: нагрузка умножается на `FORECAST_LOAD_SAFETY_FACTOR` (`1.15`), а прогноз FVE — на `FORECAST_PV_SAFETY_FACTOR` (`0.80`), чтобы батарея не садилась посреди вечернего пика.
    * **Важно:** `SpotPriceFetcher` до `13:15 CET` отдаёт слоты только до `23:45` текущих суток (~48 слотов), а `SolarWeatherFetcher` всегда отдаёт 24–36ч (96+ слотов). В `controller.py` и `visualizer_realtime.py` они всегда выравниваются через `pd.merge(prices_df, pv_df, on="start", how="inner")`.
 
 2. **LP-модель (`LpArbitrageOptimizerRT.solve_horizon`, PuLP + CBC):**
@@ -68,7 +70,7 @@ real_time/
      * `buy[t], sell[t] <= GRID_LIMIT_KW`, `ch[t], dis[t] <= BATTERY_POWER_MAX_KW`, `SOC_MIN <= soc[t] <= SOC_MAX`
      * Запрет экспорта при `p_sell < 0` (`sell[t] == 0`)
      * **Dynamic Solar Headroom Reservation:** если в дневном окне ожидается солнечный избыток `surplus_pv > 0.05` (до наступления ночи `23..04`), то `soc[t] - eta_ch * ch_pv[t] * dt <= max(cur_soc, soc_max - rem_solar)`. Это гарантирует место в батарее под бесплатное солнце, разрешая при этом ночной предзаряд до утреннего пика и дозаряд в дешёвые полуденные ямы.
-   * **Оценка резерва под вечерний B2G пик (`reserved_soc_kwh`):** если впереди запланирован экспорт батареи в сеть по цене выше текущей покупки, текущий разряд на дом защищает этот резерв.
+   * **Оценка резерва под пики (`reserved_soc_kwh`):** рассчитывается индивидуально для **каждого 15-минутного слота `t`** горизонта и защищает энергию в АКБ как для будущего выгодного экспорта B2G (`sell > pv`), так и для более дорогих предстоящих слотов самопотребления `COVER_HOME` (когда LP явно запланировал `STANDBY` перед вечерним пиком, до следующей волны заряда от сети).
 
 3. **Флаг 15-минутного слота (`MAX` vs `TARGET`) и потолок волны (`block_target_soc_kwh`):**
    Для каждого слота `CHARGE_GRID` солвер вычисляет:
@@ -107,7 +109,7 @@ real_time/
    * В `battery_sim.py`, `controller.py` (`command_payload["omezeno_w"]`) и `telemetry_ticks.omezeno_w` записываются:
      1) солнечные излишки, проданные в сеть из-за заполненной на 100% батареи (`SELL_PV` / `SELL_SURPLUS`),
      2) излишки, срезанные при отрицательных ценах (`p_sell_eff < 0`) или сверх лимита сети.
-   * В `visualizer_realtime.py` это отображается в карточке `☀️ Výroba FVE` (`Omezeno: X.XX kWh`), на графике (оранжевая кривая) и в таблице команд (для старых записей без колонки `omezeno_w` выполняется автоматический backfill по `command`/`reason`).
+   * В `visualizer_realtime.py` это отображается в карточке `☀️ Výroba FVE` (`Omezeno: X.XX kWh`), на графике (оранжевая кривая) и в таблице команд (для старых записей без колонки `omezeno_w` выполняется автоматический backfill по `command`/`reason`). Таймстемпы графиков формируются unit-независимо через миллисекунды (`pd.Timedelta(milliseconds=1)`, совместимо с `pandas 2.x/3.x`), а тики оси X выровнены по ровным календарным интервалам (`1m..6h`).
 
 ---
 

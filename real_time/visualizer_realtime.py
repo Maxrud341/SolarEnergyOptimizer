@@ -105,7 +105,7 @@ except ImportError:
 logger = logging.getLogger("VisualizerRT")
 
 GAP_THRESHOLD_SEC = 600.0  # 10 minutes
-_TOMORROW_CACHE: dict[str, Any] = {"ts": 0.0, "payload": None}
+_TOMORROW_CACHE: dict[str, Any] = {"ts": 0.0, "hour_key": "", "payload": None}
 _TOMORROW_LOCK = threading.Lock()
 
 
@@ -367,10 +367,19 @@ def get_dates_mapping() -> tuple[list[str], dict[str, str]]:
 
 
 def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
-    """Compute tomorrow's or remainder-of-today's V3 LP optimization schedule on demand."""
+    """Compute rolling 24h LP optimization schedule starting from the current hour."""
+    now = dt.datetime.now()
+    start_dt = now.replace(minute=0, second=0, microsecond=0)
+    hour_key = start_dt.strftime("%Y-%m-%d-%H")
     now_wall = time.time()
+
     with _TOMORROW_LOCK:
-        if not force and _TOMORROW_CACHE["payload"] is not None and (now_wall - _TOMORROW_CACHE["ts"]) < 300.0:
+        if (
+            not force
+            and _TOMORROW_CACHE["payload"] is not None
+            and _TOMORROW_CACHE.get("hour_key") == hour_key
+            and (now_wall - _TOMORROW_CACHE["ts"]) < 300.0
+        ):
             return _TOMORROW_CACHE["payload"]
 
     try:
@@ -384,24 +393,12 @@ def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
         from price_fetcher import SpotPriceFetcher
         from weather_fetcher import SolarWeatherFetcher
 
-    now = dt.datetime.now()
-    tomorrow_start = (now + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-
     pf = SpotPriceFetcher()
-    prices_tomorrow = pf.get_price_vector_15min(start_dt=tomorrow_start, hours=24)
-    if len(prices_tomorrow) >= 48:
-        start_dt = tomorrow_start
-        prices_df = prices_tomorrow
-        cur_soc_pct = SOC_MIN * 100.0
-        date_label = f"{tomorrow_start.strftime('%d.%m.%Y')} (Zítřek)"
-    else:
-        start_dt = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
-        prices_df = pf.get_price_vector_15min(start_dt=start_dt, hours=24)
-        cur_soc_pct = load_sim_soc(default=SOC_MIN * 100.0)
-        date_label = f"{now.strftime('%d.%m.%Y')} ({start_dt.strftime('%H:%M')}–23:45, zítřek po 13:15)"
-
+    prices_df = pf.get_price_vector_15min(start_dt=start_dt, hours=24)
     if prices_df.empty:
         return {"available": False, "message": "Ceny OTE ČR momentálně nejsou k dispozici."}
+
+    cur_soc_pct = load_sim_soc(default=SOC_MIN * 100.0)
 
     wf = SolarWeatherFetcher()
     pv_df = wf.get_pv_forecast_vector_15min(start_dt=start_dt, hours=24)
@@ -412,6 +409,13 @@ def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
         aligned["pv_forecast_kw"] = 0.0
         aligned["cloud_pct"] = 50.0
         aligned["temp_c"] = 12.0
+
+    first_ts = aligned["start"].iloc[0]
+    last_ts = aligned["start"].iloc[-1]
+    if first_ts.date() == last_ts.date():
+        date_label = f"{first_ts.strftime('%d.%m.%Y')} ({first_ts.strftime('%H:%M')}–{last_ts.strftime('%H:%M')})"
+    else:
+        date_label = f"{first_ts.strftime('%d.%m. %H:%M')} → {last_ts.strftime('%d.%m. %H:%M')}"
 
     pv_forecast = aligned["pv_forecast_kw"].tolist() if "pv_forecast_kw" in aligned.columns else [0.0] * len(aligned)
     spot_prices = aligned["price_czk_kwh"].tolist()
@@ -446,6 +450,7 @@ def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
         cloud_cover_pct=cloud_forecast,
         dt_hours=0.25,
         minute_slots=minute_slots,
+        window_df=win_df,
     )
 
     rows = []
@@ -455,15 +460,20 @@ def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
         a = schedule.get((h, m)) or schedule.get(h)
         if not a:
             continue
+        ts_val = aligned["start"].iloc[t_idx]
         rows.append({
-            "time": aligned["start"].iloc[t_idx].strftime("%H:%M"),
+            "time": ts_val.strftime("%H:%M"),
+            "date_time": ts_val.strftime("%d.%m. %H:%M"),
             "spot": round(float(spot_prices[t_idx]), 2),
             "pv_kw": round(float(pv_forecast[t_idx]), 2),
             "load_kw": round(float(load_forecast[t_idx]), 2),
+            "planned_ch_kw": round(float(a.planned_ch_kw), 2),
+            "planned_dis_kw": round(float(a.planned_dis_kw), 2),
             "command": a.command,
             "mode": a.charge_mode,
             "power_w": int(a.target_power_w),
             "soc_pct": round(float(a.planned_end_soc_pct), 1),
+            "soc_kwh": round(float(a.planned_end_soc_kwh), 2),
             "reason": a.reason,
         })
 
@@ -472,6 +482,8 @@ def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
     payload = {
         "available": True,
         "date_str": date_label,
+        "hour_key": hour_key,
+        "start_soc_pct": round(float(cur_soc_pct), 1),
         "total_pv_kwh": round(float(sum(pv_forecast) * 0.25), 2),
         "total_load_kwh": round(float(sum(load_forecast) * 0.25), 2),
         "min_price": round(float(spot_prices[min_idx]), 2),
@@ -483,6 +495,7 @@ def compute_tomorrow_plan_payload(force: bool = False) -> dict[str, Any]:
     }
     with _TOMORROW_LOCK:
         _TOMORROW_CACHE["ts"] = now_wall
+        _TOMORROW_CACHE["hour_key"] = hour_key
         _TOMORROW_CACHE["payload"] = payload
     return payload
 
@@ -925,9 +938,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </table>
     </div>
 
-    <!-- Tomorrow On-Demand Plan -->
+    <!-- Rolling Plan from Current Hour (Loaded on Demand) -->
     <details class="tomorrow-box" id="tomorrow-details">
-      <summary>🔮 Zobrazit plán a předpověď arbitráže na zítřek (Spot &amp; FVE + V3 ML)</summary>
+      <summary>🔮 Zobrazit plán a předpověď arbitráže od aktuální hodiny (Spot &amp; FVE + ML)</summary>
       <div id="tomorrow-content" style="margin-top:10px; color:var(--muted); font-size:0.86rem;">
         Klikněte pro načtení plánu...
       </div>
@@ -967,6 +980,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   let dragCurPx = null;
   let autoTimer = null;
   let tomorrowLoaded = false;
+  let planData = null;
+  let planHoverIdx = -1;
 
   const cvPower = document.getElementById("cv-power");
   const cvPrice = document.getElementById("cv-price");
@@ -1586,37 +1601,239 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   document.getElementById("chk-auto").onchange = setupTimer;
   document.getElementById("sel-interval").onchange = setupTimer;
 
-  document.getElementById("tomorrow-details").ontoggle = async e => {
-    if (!e.target.open || tomorrowLoaded) return;
+  function drawPlanChart() {
+    const cvPlan = document.getElementById("cv-plan");
+    const cvPlanPrice = document.getElementById("cv-plan-price");
+    if (!cvPlan || !cvPlanPrice || !planData || !planData.rows || !planData.rows.length) return;
+
+    const p1 = prepCanvas(cvPlan);
+    const p2 = prepCanvas(cvPlanPrice);
+    const padL = 56, padR = 56, padT = 12, padB = 24;
+    const rows = planData.rows;
+    const n = rows.length;
+
+    const drawPlanAxis = (p, yMin, yMax, secMax, secIsPct) => {
+      const { ctx, w, h } = p;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.font = "11px Segoe UI, sans-serif";
+      const ticksY = 5;
+      for (let i = 0; i <= ticksY; i++) {
+        const y = padT + (plotH * i) / ticksY;
+        const val = yMax - ((yMax - yMin) * i) / ticksY;
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+        ctx.fillStyle = "#94a3b8";
+        ctx.textAlign = "right";
+        ctx.fillText(val.toFixed(1), padL - 6, y + 4);
+        if (secMax !== null) {
+          const sVal = secMax - (secMax * i) / ticksY;
+          ctx.fillStyle = "#cbd5e1";
+          ctx.textAlign = "left";
+          ctx.fillText(secIsPct ? `${sVal.toFixed(0)}%` : sVal.toFixed(1), padL + plotW + 6, y + 4);
+        }
+      }
+
+      const stepSlots = Math.max(4, Math.ceil(n / Math.max(4, Math.floor(plotW / 70)) / 4) * 4);
+      ctx.textAlign = "center";
+      for (let i = 0; i < n; i += stepSlots) {
+        const x = padL + ((i + 0.5) / n) * plotW;
+        ctx.strokeStyle = "#1e293b";
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(rows[i].time, x, h - 7);
+      }
+      return { plotW, plotH };
+    };
+
+    // --- PLAN CHART 1: POWER (0..y1Max kW) & SOC (0..capMax kWh, matching main chart) ---
+    let y1Max = 1.0;
+    for (const r of rows) {
+      y1Max = Math.max(y1Max, r.pv_kw, r.load_kw, r.planned_ch_kw, r.planned_dis_kw);
+    }
+    y1Max = Math.ceil(y1Max * 1.15 * 2) / 2;
+    const capMax = meta ? meta.battery_kwh * 1.05 : 10.5;
+    const g1 = drawPlanAxis(p1, 0, y1Max, capMax, false);
+
+    const xFor = (i, plotW) => padL + ((i + 0.5) / n) * plotW;
+    const yFor = (v, yMin, yMax, plotH) => padT + plotH - ((v - yMin) / Math.max(1e-6, yMax - yMin)) * plotH;
+
+    const drawPlanLine = (ctx, vals, yMin, yMax, plotW, plotH, opts) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, plotH);
+      ctx.clip();
+      if (opts.fill) {
+        ctx.beginPath();
+        ctx.moveTo(xFor(0, plotW), padT + plotH);
+        for (let i = 0; i < n; i++) ctx.lineTo(xFor(i, plotW), yFor(vals[i], yMin, yMax, plotH));
+        ctx.lineTo(xFor(n - 1, plotW), padT + plotH);
+        ctx.closePath();
+        ctx.fillStyle = opts.fill;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.strokeStyle = opts.color;
+      ctx.lineWidth = opts.width || 1.8;
+      ctx.setLineDash(opts.dash || []);
+      for (let i = 0; i < n; i++) {
+        const x = xFor(i, plotW);
+        const y = yFor(vals[i], yMin, yMax, plotH);
+        if (i === 0) ctx.moveTo(x, y);
+        else if (opts.step) {
+          ctx.lineTo(x, yFor(vals[i - 1], yMin, yMax, plotH));
+          ctx.lineTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawPlanLine(p1.ctx, rows.map(r => r.pv_kw), 0, y1Max, g1.plotW, g1.plotH, { color: "#eab308", fill: "rgba(234,179,8,0.14)", width: 2.0 });
+    drawPlanLine(p1.ctx, rows.map(r => r.load_kw), 0, y1Max, g1.plotW, g1.plotH, { color: "#0284c7", width: 2.0 });
+    drawPlanLine(p1.ctx, rows.map(r => r.planned_ch_kw), 0, y1Max, g1.plotW, g1.plotH, { color: "#10b981", width: 1.8 });
+    drawPlanLine(p1.ctx, rows.map(r => r.planned_dis_kw), 0, y1Max, g1.plotW, g1.plotH, { color: "#8b5cf6", width: 1.9 });
+    drawPlanLine(p1.ctx, rows.map(r => r.soc_kwh !== undefined ? r.soc_kwh : (r.soc_pct / 100) * (meta ? meta.battery_kwh : 10)), 0, capMax, g1.plotW, g1.plotH, { color: "#cbd5e1", width: 2.0, dash: [6, 3] });
+
+    // --- PLAN CHART 2: SPOT PRICE (CZK/kWh, matching main price chart) ---
+    let y2Min = 0, y2Max = 1.0;
+    for (const r of rows) {
+      if (r.spot < y2Min) y2Min = r.spot;
+      if (r.spot > y2Max) y2Max = r.spot;
+    }
+    const y2Pad = Math.max(0.5, (y2Max - y2Min) * 0.12);
+    y2Min = Math.floor((y2Min - y2Pad) * 2) / 2;
+    y2Max = Math.ceil((y2Max + y2Pad) * 2) / 2;
+    const g2 = drawPlanAxis(p2, y2Min, y2Max, null, false);
+
+    const yZero2 = yFor(0, y2Min, y2Max, g2.plotH);
+    if (yZero2 >= padT && yZero2 <= padT + g2.plotH) {
+      p2.ctx.strokeStyle = "#475569";
+      p2.ctx.setLineDash([4, 4]);
+      p2.ctx.beginPath(); p2.ctx.moveTo(padL, yZero2); p2.ctx.lineTo(padL + g2.plotW, yZero2); p2.ctx.stroke();
+      p2.ctx.setLineDash([]);
+    }
+    drawPlanLine(p2.ctx, rows.map(r => r.spot), y2Min, y2Max, g2.plotW, g2.plotH, { color: "#f59e0b", width: 2.0, step: true });
+
+    // Hover crosshair synced on both plan canvases
+    if (planHoverIdx >= 0 && planHoverIdx < n) {
+      for (const item of [{ ctx: p1.ctx, g: g1 }, { ctx: p2.ctx, g: g2 }]) {
+        const hx = xFor(planHoverIdx, item.g.plotW);
+        item.ctx.strokeStyle = "rgba(148,163,184,0.45)";
+        item.ctx.lineWidth = 1;
+        item.ctx.beginPath(); item.ctx.moveTo(hx, padT); item.ctx.lineTo(hx, padT + item.g.plotH); item.ctx.stroke();
+      }
+    }
+  }
+
+  function bindPlanChartEvents() {
+    const cvPlan = document.getElementById("cv-plan");
+    const cvPlanPrice = document.getElementById("cv-plan-price");
+    for (const cv of [cvPlan, cvPlanPrice]) {
+      if (!cv) continue;
+      cv.onmousemove = e => {
+        if (!planData || !planData.rows || !planData.rows.length) return;
+        const rect = cv.getBoundingClientRect();
+        const padL = 56, padR = 56;
+        const plotW = Math.max(1, rect.width - padL - padR);
+        const frac = Math.max(0, Math.min(0.9999, (e.clientX - rect.left - padL) / plotW));
+        const idx = Math.floor(frac * planData.rows.length);
+        if (idx !== planHoverIdx) {
+          planHoverIdx = idx;
+          drawPlanChart();
+        }
+        const r = planData.rows[idx];
+        if (!r) return;
+        tooltip.style.display = "block";
+        tooltip.innerHTML = `
+          <div style="font-weight:700; color:#38bdf8; margin-bottom:4px;">🕒 ${r.date_time || r.time}</div>
+          <div>💰 Spot: <b style="color:#f59e0b">${r.spot} CZK/kWh</b></div>
+          <div>☀️ FVE: <b style="color:#eab308">${r.pv_kw} kW</b> • 🏠 Dům: <b style="color:#0284c7">${r.load_kw} kW</b></div>
+          <div>🔋 Nabíjení: <b style="color:#10b981">${r.planned_ch_kw} kW</b> • Vybíjení: <b style="color:#8b5cf6">${r.planned_dis_kw} kW</b></div>
+          <div>📊 SoC: <b style="color:#e2e8f0">${r.soc_pct}%</b> (${r.soc_kwh ?? "—"} kWh)</div>
+          <div style="color:#cbd5e1; margin-top:2px;">⚙️ ${r.command} (${r.power_w} W)</div>
+        `;
+        const tx = Math.min(window.innerWidth - 270, e.clientX + 14);
+        const ty = Math.min(window.innerHeight - 160, e.clientY + 14);
+        tooltip.style.left = tx + "px";
+        tooltip.style.top = ty + "px";
+      };
+      cv.onmouseleave = () => {
+        planHoverIdx = -1;
+        tooltip.style.display = "none";
+        drawPlanChart();
+      };
+    }
+  }
+
+  async function loadTomorrowPlan(force = false) {
     const box = document.getElementById("tomorrow-content");
-    box.textContent = "⏳ Načítám ceny OTE ČR, počasí a optimalizuji plán V3...";
+    if (!planData) {
+      box.textContent = "⏳ Načítám ceny OTE ČR, počasí a optimalizuji plán od aktuální hodiny...";
+    }
     try {
-      const r = await fetch("/api/tomorrow");
+      const r = await fetch(force ? "/api/tomorrow?force=1" : "/api/tomorrow");
       const p = await r.json();
       tomorrowLoaded = true;
+      planData = p;
       if (!p.available) {
         box.innerHTML = `ℹ️ ${p.message}`;
         return;
       }
       box.innerHTML = `
-        <div style="margin-bottom:8px;">
-          <b>📅 ${p.date_str}</b> • ☀️ FVE: <b>${p.total_pv_kwh} kWh</b> • 🏠 Dům: <b>${p.total_load_kwh} kWh</b> •
-          📉 Min: <b>${p.min_price} CZK</b> (${p.min_hour}) • 📈 Max: <b>${p.max_price} CZK</b> (${p.max_hour}) •
-          ⚡ Rozpětí: <b>${p.spread} CZK</b>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
+          <div>
+            <b>📅 ${p.date_str}</b> • 🔋 Start SoC: <b>${p.start_soc_pct ?? "—"}%</b> • ☀️ FVE: <b>${p.total_pv_kwh} kWh</b> • 🏠 Dům: <b>${p.total_load_kwh} kWh</b> •
+            📉 Min: <b>${p.min_price} CZK</b> (${p.min_hour}) • 📈 Max: <b>${p.max_price} CZK</b> (${p.max_hour}) •
+            ⚡ Rozpětí: <b>${p.spread} CZK</b>
+          </div>
+          <button class="btn" id="btn-refresh-plan" style="padding:3px 10px; font-size:0.77rem;">↻ Obnovit plán</button>
         </div>
-        <div style="overflow-x:auto;">
+        <div style="display:flex; flex-wrap:wrap; gap:12px; font-size:0.78rem; color:var(--muted); margin-bottom:6px;">
+          <span><span style="display:inline-block;width:10px;height:3px;background:#eab308;vertical-align:middle;margin-right:4px;"></span>Výroba FVE (kW)</span>
+          <span><span style="display:inline-block;width:10px;height:3px;background:#0284c7;vertical-align:middle;margin-right:4px;"></span>Spotřeba domu (kW)</span>
+          <span><span style="display:inline-block;width:10px;height:3px;background:#10b981;vertical-align:middle;margin-right:4px;"></span>Nabíjení AKU (kW)</span>
+          <span><span style="display:inline-block;width:10px;height:3px;background:#8b5cf6;vertical-align:middle;margin-right:4px;"></span>Vybíjení AKU (kW)</span>
+          <span><span style="display:inline-block;width:12px;height:0;border-top:2px dashed #cbd5e1;vertical-align:middle;margin-right:4px;"></span>SoC baterie (kWh)</span>
+          <span><span style="display:inline-block;width:10px;height:3px;background:#f59e0b;vertical-align:middle;margin-right:4px;"></span>Spotová cena (CZK)</span>
+        </div>
+        <div class="chart-title">⚡ Plánované toky výkonu (kW) a kapacita baterie (kWh)</div>
+        <div class="canvas-wrap"><canvas id="cv-plan" height="210"></canvas></div>
+        <div class="chart-title" style="margin-top:8px;">💰 Spotové ceny OTE (CZK/kWh)</div>
+        <div class="canvas-wrap" style="margin-bottom:10px;"><canvas id="cv-plan-price" height="125"></canvas></div>
+        <div style="overflow:auto; max-height:290px;">
           <table>
             <thead><tr><th>Čas</th><th>Spot</th><th>FVE kW</th><th>Dům kW</th><th>Příkaz</th><th>Režim</th><th>Výkon W</th><th>SoC %</th><th>Důvod</th></tr></thead>
             <tbody>${p.rows.map(r => `<tr><td>${r.time}</td><td>${r.spot}</td><td>${r.pv_kw}</td><td>${r.load_kw}</td><td>${r.command}</td><td>${r.mode==="MAX"?"⚡ MAX":(r.mode==="TARGET"?"🎯 CÍL":"—")}</td><td>${r.power_w}</td><td>${r.soc_pct}%</td><td>${r.reason}</td></tr>`).join("")}</tbody>
           </table>
         </div>
       `;
+      document.getElementById("btn-refresh-plan").onclick = () => loadTomorrowPlan(true);
+      bindPlanChartEvents();
+      drawPlanChart();
     } catch (err) {
-      box.textContent = "⚠️ Nepodařilo se načíst plán na zítřek.";
+      box.textContent = "⚠️ Nepodařilo se načíst plán od aktuální hodiny.";
+    }
+  }
+
+  document.getElementById("tomorrow-details").ontoggle = e => {
+    if (!e.target.open) return;
+    const now = new Date();
+    const curHourKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}`;
+    if (!tomorrowLoaded || (planData && planData.hour_key && planData.hour_key !== curHourKey)) {
+      loadTomorrowPlan(false);
+    } else {
+      drawPlanChart();
     }
   };
 
-  window.addEventListener("resize", () => drawCharts());
+  window.addEventListener("resize", () => { drawCharts(); drawPlanChart(); });
 
   (async () => {
     buildLegend();
@@ -1702,7 +1919,9 @@ class VisualizerRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/tomorrow":
-            self._send_json(compute_tomorrow_plan_payload())
+            qs = parse_qs(parsed.query)
+            force = qs.get("force", ["0"])[0] == "1"
+            self._send_json(compute_tomorrow_plan_payload(force=force))
             return
 
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)

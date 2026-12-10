@@ -277,73 +277,101 @@
 	Právě tato neefektivita mě motivovala k tomu, abych se ve své práci zaměřil na návrh a ověření pokročilého prediktivního optimalizačního algoritmu pro řízení toků energie a bateriovou arbitráž (B2G -- \textit{Battery-to-Grid}).
 
 	\section*{Čím jsem se v práci zabýval a co jsem zkoumal}
-	Na počátku práce jsem se soustředil na detailní analýzu reálných provozních dat domácí FVE osazené hybridním střídačem a LiFePO$_4$ akumulátorem Fox-ESS o kapacitě 10,24\,kWh. Zkoumal jsem nejen chování spotřeby a solární výroby, ale především ekonomické a fyzikální zákonitosti, které v běžných teoretických modelech často chybí:
+	Výzkumná a vývojová část práce byla rozdělena do dvou navazujících etap. V první etapě byla provedena hloubková analýza historických provozních časových řad domácí fotovoltaické elektrárny osazené hybridním střídačem a bateriovým úložištěm $\text{LiFePO}_4$ Fox-ESS HV2600 HS10.4 ($10{,}24\,\text{kWh}$ / $5{,}0\,\text{kW}$). Na základě těchto dat byly identifikovány klíčové fyzikální, tržní a predikční aspekty řízení, na jejichž základě byl zformulován obecný, hardwarově parametrizovatelný model energetického managementu:
 	\begin{itemize}
-		\item \textbf{Reálnou strukturu českých tarifů:} Zisk z arbitráže nelze počítat pouze z čisté ceny OTE. Nákup ze sítě je zatížen regulovanými distribučními poplatky a 21\,\% DPH, zatímco při výkupu si obchodník strhává svou marži. Cenový spread tak musí pokrýt nemalé transakční náklady.
-		\item \textbf{Ekonomiku opotřebení akumulátoru:} Každý cyklus způsobuje degradaci lithiových článků. Zkoumal jsem proto hranici rentability (\textit{Hurdle Rate}), aby zisk z arbitráže spolehlivě převýšil náklady na stárnutí baterie a ztráty vlivem účinnosti cyklu.
-		\item \textbf{Český asymetrický metering:} V ČR je každá fáze měřena samostatně. Z analýzy telemetrie vyplynulo, že spotřeba domu je silně nevyvážená -- téměř polovinu energie odebírá fáze $L_3$ s elektrickým bojlerem.
-		\item \textbf{Rizika spojená s předpovědí:} Zkoumal jsem, jak se vypořádat s chybami meteorologických předpovědí a jak zabránit nežádoucímu nočnímu přednabíjení ze sítě, které by přes den blokovalo kapacitu pro bezplatnou solární energii.
+		\item \textbf{Asymetrická tarifní struktura trhu OTE:} Vyhodnocení ekonomické bilance arbitráže nelze zakládat pouze na čisté spotové ceně. Nákupní cena elektřiny ze sítě je zatížena regulovanými distribučními poplatky a $21\,\%$ DPH, zatímco při dodávce do sítě obchodník odečítá výkupní marži. Efektivní cenové rozpětí (\textit{spread}) tak musí pokrýt jak transakční náklady, tak konverzní ztráty střídače.
+		\item \textbf{Degradační ekonomika článků a dynamický práh rentability:} Každý nabíjecí a vybíjecí cyklus přispívá k cyklickému stárnutí akumulátoru. V práci byla exaktně odvozena hranice rentability (\textit{Hurdle Rate}) kombinující celkovou cyklickou účinnost ($\eta_{\text{rt}}$), jednotkové degradační náklady ($C_{\text{deg}}$) a průběžně aktualizovanou váženou průměrnou cenu akumulované energie ($\mathrm{WACSE}$).
+		\item \textbf{Fázová nesymetrie a české fázové měření:} V podmínkách české distribuční soustavy je spotřeba a dodávka vyhodnocována samostatně po jednotlivých fázích ($L_1, L_2, L_3$). Analýza reálné telemetrie odhalila výraznou fázovou nesymetrii zatížení, kdy dominantní podíl odběru připadá na fázi $L_3$, což zásadně ovlivňuje rozdíl mezi asymetrickým a symetrickým řízením střídače.
+		\item \textbf{Predikční nejistota, kauzalita a dynamická rezervace kapacity:} Byly zkoumány metody strojového učení pro krátkodobou predikci spotřeby domu a solární výroby se striktně kauzálním výpočtem autoregresních zpoždění (bez úniku budoucích dat), asymetrickými bezpečnostními koeficienty proti nejistotě předpovědi a dynamickou rezervací volné kapacity baterie (\textit{Dynamic Solar Headroom Reservation}), která umožňuje levné noční i polední přednabíjení ze sítě bez vytěsnění bezplatné solární energie.
+		\item \textbf{Architektura monitoringu a řízení v reálném čase:} Ve druhé etapě práce byla problematika rozšířena o návrh a realizaci autonomního subsystému reálného času (IoT komunikace přes MQTT, validace telemetrie s kompenzací časového jitteru, perzistentní databázová vrstva SQLite v režimu WAL, mechanismus Watchdog a webové rozhraní pro vizualizaci a správu), který umožňuje nasazení stejného optimalizačního jádra na odlišných hardwarových sestavách.
 	\end{itemize}
 
 	\section*{Návrh optimalizačního přístupu}
-	Místo jednoduchých rozhodovacích pravidel jsem navrhl matematický model lineárního programování (LP/MILP) v rámci klouzavého prediktivního řízení (MPC) s 24hodinovým horizontem. Model v každém kroku zohledňuje předpověď osvitu, budoucí spotové ceny i stav akumulátoru a hledá globálně nejvýhodnější strategii -- kdy energii uskladnit, kdy pokrýt spotřebu domu a kdy ji komerčně exportovat do sítě. Detailnímu rozboru matematické formulace, ochranných podmínek a konkrétních strategií se věnuji v následujících kapitolách této práce.
-
-	\section*{Čeho jsem dosáhl}
-	Navržený algoritmus jsem implementoval v jazyce Python a podrobně otestoval na historických datech. Výsledky potvrdily, že prediktivní optimalizátor výrazně překonává standardní tovární řízení. Podařilo se eliminovat nákupy v drahých večerních špičkách, ochránit systém před ztrátami při záporných spotových cenách a zajistit bezpečný, ekonomicky rentabilní export energie. Dosažené výsledky prokázaly, že matematická optimalizace přináší pro moderní domácí mikrogridy zásadní finanční i provozní výhodu.
+	Místo statických heuristických pravidel byl navržen obecný matematický model lineárního programování (LP) zasazený do rámce klouzavého prediktivního řízení (MPC) s 24hodinovým horizontem, propojený s moduly strojového učení pro predikci spotřeby a výroby. Model je plně parametrizován podle vlastností konkrétní instalace (kapacita a výkon akumulátoru, účinnosti konverze, limit přípojného bodu, fázová topologie střídače a tarifní složky) a v každém kroku určuje globálně optimální strategii nabíjení, pokrývání vlastní spotřeby i komerčního exportu do sítě. Následující kapitola~2 se věnuje obecné matematické formulaci tohoto algoritmu a jeho ověření na historických datech sestavy Fox-ESS, zatímco kapitola~3 popisuje jeho nasazení v reálném čase s aktuální hardwarovou konfigurací.
 
 
 	\chapter{Optimalizační model a algoritmus bateriové arbitráže}
 	\label{chap:optimalizator}
 
 	V této kapitole je podrobně popsán matematický model a řídicí algoritmus
-	vyvinutého energetického managementu (EMS -- \textit{Energy Management System})
+	vyvinutého systému energetického managementu (EMS -- \textit{Energy Management System})
 	určeného pro komerční arbitráž na krátkodobém spotovém trhu s elektřinou.
-	Algoritmus je navržen tak, aby autonomně rozhodoval o tocích energie v mikrogridu
-	s fotovoltaickou elektrárnou a bateriovým úložištěm, maximalizoval finanční výnos
-	a současně respektoval fyzikální limity technologie a specifika českého tržního prostředí.
+	Algoritmus je navržen jako univerzální a hardwarově nezávislé řešení, které
+	prostřednictvím konfiguračních parametrů pokrývá různé kombinace fotovoltaických
+	elektráren, bateriových úložišť a třífázových střídačů, maximalizuje finanční výnos
+	a respektuje fyzikální limity technologie i specifika českého tržního prostředí.
+	Správnost modelu je v závěru kapitoly experimentálně ověřena na historických
+	provozních datech konkrétní sestavy Fox-ESS, čímž tvoří ověřený matematický základ
+	pro subsystém řízení v reálném čase popsaný v následující kapitole.
 
-	\section{Rámec prediktivního řízení a fyzikální model mikrosítě}
+	\section{Rámec prediktivního řízení a obecný model mikrosítě}
 	\label{sec:mpc_ramec}
 
 	Optimalizace je formulována v rámci klouzavého prediktivního řízení (MPC -- \textit{Model Predictive Control})
-	s diskrétním časovým krokem $\Delta t = 1\,\text{h}$ a plánovacím horizontem $H = 24\,\text{hodin}$.
-	Na počátku každé hodiny $k$ řešič vyhodnotí aktuální stav systému, aktualizuje předpovědi
-	cen i počasí a vyřeší optimalizační úlohu pro celý horizont $t \in \{0, \dots, H-1\}$.
-	Z vypočteného optimálního plánu se do reálného řízení aplikuje pouze akce pro první krok ($t = 0$),
-	načež se v dalším časovém kroku celý proces s novými měřeními opakuje (princip uzavřené zpětné vazby).
+	s diskrétním časovým krokem $\Delta t$ (v referenční hodinové simulaci $\Delta t = 1\,\text{h}$)
+	a plánovacím horizontem $H = 24\,\text{hodin}$.
+	Na počátku každého kroku $k$ systém aktualizuje predikce spotřeby a výroby pomocí modulů
+	strojového učení, načte spotové ceny pro horizont $t \in \{0, \dots, H-1\}$ a vyřeší úlohu
+	lineárního programování (LP). Z vypočteného optimálního plánu se do uzavřené smyčky řízení
+	aplikuje rozhodnutí pro první krok ($t = 0$) spolu s dynamicky vypočtenou rezervou energie
+	pro budoucí špičky, načež se v dalším časovém kroku celý proces s aktualizovaným stavem
+	baterie opakuje.
 
-	Uvažovaný mikrogrid se skládá ze čtyř základních entit:
+	Model abstrahuje libovolnou domácí či polokomerční mikrosíť do čtyř parametrizovaných entit:
 	\begin{enumerate}
-		\item \textbf{Fotovoltaická elektrárna (FVE):} Zdroj elektrické energie s predikovaným hodinovým profilem výroby $P_{\text{pv}}^{\text{pred}}(t) \ge 0$.
-		\item \textbf{Nepružná zátěž objektu:} Domácí spotřeba $P_{\text{load}}^{\text{pred}}(t) \ge 0$, která je z pohledu optimalizátoru neovlivnitelná a musí být v každém okamžiku bezpodmínečně pokryta.
-		\item \textbf{Bateriové úložiště (BESS):} Akumulátorový systém na bázi technologie $\text{LiFePO}_4$ (kalibrovaný podle modulární jednotky Fox-ESS HV2600 HS10.4 o jmenovité kapacitě $E_{\text{nom}} = 10{,}24\,\text{kWh}$) s maximálním trvalým výkonem nabíjení i vybíjení $P_{\text{bat}}^{\max} = 5{,}0\,\text{kW}$. Pro zajištění dlouhé životnosti ($\ge 6000$ cyklů) je provozní rozsah stavu nabití omezen na $\mathrm{SoC} \in [0{,}20; 1{,}00]$ jmenovité kapacity.
-		\item \textbf{Bod připojení k distribuční síti (PCC):} Umožňuje obousměrnou výměnu výkonu -- nákup elektřiny $P_{\text{buy}}(t)$ a prodej $P_{\text{sell}}(t)$ až do limitu hlavního jističe $P_{\text{grid}}^{\max} = 10{,}0\,\text{kW}$.
+		\item \textbf{Fotovoltaická elektrárna (FVE):} Zdroj elektrické energie o instalovaném výkonu $P_{\text{pv}}^{\text{inst}}$ s predikovaným profilem výroby $P_{\text{pv}}^{\text{pred}}(t) \ge 0$.
+		\item \textbf{Nepružná zátěž objektu:} Celková i fázově rozlišená spotřeba objektu ($L_1, L_2, L_3$), jejíž profil $P_{\text{load}}^{\text{pred}}(t) \ge 0$ je predikován na základě historické telemetrie a počasí a musí být v každém okamžiku bezpodmínečně pokryt.
+		\item \textbf{Bateriové úložiště (BESS):} Akumulátorový systém popsaný jmenovitou kapacitou $E_{\text{nom}}$, provozními mezemi stavu nabití $\mathrm{SoC} \in [\mathrm{SoC}_{\min}, \mathrm{SoC}_{\max}]$, maximálním trvalým výkonem nabíjení a vybíjení $P_{\text{bat}}^{\max}$, účinnostmi konverze $\eta_{\text{ch}}, \eta_{\text{dis}}$ a jednotkovým degradačním nákladem článků $C_{\text{deg}}$.
+		\item \textbf{Bod připojení k distribuční síti (PCC):} Umožňuje obousměrnou výměnu výkonu -- nákup elektřiny $P_{\text{buy}}(t)$ a prodej $P_{\text{sell}}(t)$ až do nastavitelného limitu hlavního jističe $P_{\text{grid}}^{\max}$, přičemž vyhodnocovací vrstva podporuje jak asymetrické, tak symetrické třífázové střídače.
 	\end{enumerate}
 
-	\section{Matematická formulace lineárního programování (MILP/LP)}
+	\section{Predikce spotřeby a výroby pomocí strojového učení}
+	\label{sec:ml_predikce}
+
+	Pro krátkodobou predikci spotřeby objektu a solární výroby využívá optimalizační jádro adaptivní modul strojového učení, který se bez nutnosti ruční kalibrace přizpůsobuje konkrétnímu objektu i ročnímu období. Modely se průběžně dotrénovávají s periodou $24\,\text{hodin}$ na klouzavém okně posledních $168\,\text{hodin}$ (7 dnů) validní historické telemetrie.
+
+	Pro samotnou regresi je jako primární algoritmus využit gradientní boosting na bázi histogramů (\texttt{HistGradientBoostingRegressor}, $35$ iterací, maximálně $15$ listů, míra učení $0{,}08$), který efektivně zachycuje nelineární závislosti mezi meteorologickými podmínkami a profilem zátěže. V situacích s nedostatkem historických záznamů ($N < 36$ validních hodin, např. při studeném startu na novém zařízení) systém automaticky přechází na záložní regularizovanou lineární Ridge regresi ($\alpha = 1{,}0$ nad standardizovanými příznaky).
+
+	Vektor příznaků pro predikci celkové i fázové spotřeby domu ($15$ příznaků) kombinuje tři skupiny informací:
+	\begin{itemize}
+		\item \textbf{Cyklické kalendářní příznaky:} Goniometrické kódování hodiny dne ($\sin/\cos$), dne v týdnu ($\sin/\cos$), měsíce v roce ($\sin/\cos$) a binární příznak víkendu.
+		\item \textbf{Meteorologické faktory:} Venkovní teplota, oblačnost, relativní vlhkost vzduchu a rychlost větru.
+		\item \textbf{Kauzální autoregresní zpoždění (lagy):} Spotřeba před $24\,\text{h}$, $48\,\text{h}$, $168\,\text{h}$ (stejná hodina předchozího týdne) a klouzavý průměr za posledních $24\,\text{h}$. Během inference nad 24hodinovým horizontem jsou všechny lagy rekonstruovány striktně kauzálně výhradně z již naměřené minulé historie ($t < t_0$), čímž je vyloučen jakýkoliv únik budoucích dat (\textit{zero future leakage}).
+	\end{itemize}
+
+	Predikce výroby FVE ($9$ příznaků) využívá předpověď osvitu, oblačnost, teplotu vzduchu, vlhkost, cyklické kódování hodiny a měsíce a binární příznak denního světla ($5{:}00$--$21{:}00$). Výstupy všech modelů jsou oříznuty zdola na nezáporné hodnoty ($\hat{P} \ge 0$).
+
+	Před předáním do řešiče lineárního programování jsou syrové predikce navíc ošetřeny asymetrickými bezpečnostními koeficienty rizika, které chrání baterii před předčasným vybitím při náhlém poklesu osvitu nebo nečekané odběrové špičce:
+	\begin{align}
+		P_{\text{pv}}^{\text{LP}}(t) &= k_{\text{pv}} \cdot \hat{P}_{\text{pv}}(t) \quad (\text{výchozí } k_{\text{pv}} = 0{,}80,\; \text{tj. } -20\,\% \text{ konzervativní diskont}), \label{eq:pv_safety} \\
+		P_{\text{load}}^{\text{LP}}(t) &= k_{\text{load}} \cdot \hat{P}_{\text{load}}(t) \quad (\text{výchozí } k_{\text{load}} = 1{,}15,\; \text{tj. } +15\,\% \text{ bezpečnostní rezerva}). \label{eq:load_safety}
+	\end{align}
+
+	\section{Matematická formulace lineárního programování (LP)}
 	\label{sec:lp_formulace}
 
-	Pro každý časový krok $t \in \{0, \dots, H-1\}$ zavádíme vektor spojitých rozhodovacích proměnných:
+	Pro každý časový krok $t \in \{0, \dots, H-1\}$ zavádíme vektor osmi spojitých nezáporných rozhodovacích proměnných:
 	\begin{equation}
-		x(t) = \big[ P_{\text{buy}}(t), \, P_{\text{sell}}(t), \, P_{\text{ch}}(t), \, P_{\text{dis}}(t), \, \mathrm{SoC}(t), \, P_{\text{curt}}(t) \big]^T \in \mathbb{R}^6_{\ge 0},
+		x(t) = \big[ P_{\text{buy}}(t), \, P_{\text{sell}}(t), \, P_{\text{ch,pv}}(t), \, P_{\text{ch,grid}}(t), \, P_{\text{ch}}(t), \, P_{\text{dis}}(t), \, \mathrm{SoC}(t), \, P_{\text{curt}}(t) \big]^T \in \mathbb{R}^8_{\ge 0},
 	\end{equation}
-	kde $P_{\text{buy}}(t)$ je výkon odebíraný ze sítě, $P_{\text{sell}}(t)$ výkon dodávaný do sítě, $P_{\text{ch}}(t)$ nabíjecí výkon akumulátoru, $P_{\text{dis}}(t)$ vybíjecí výkon akumulátoru, $\mathrm{SoC}(t)$ úroveň energie v akumulátoru na konci kroku $t$ a $P_{\text{curt}}(t)$ řízené omezení solárního výkonu (\textit{curtailment}).
+	kde $P_{\text{buy}}(t)$ je výkon odebíraný ze sítě, $P_{\text{sell}}(t)$ výkon dodávaný do sítě, $P_{\text{ch,pv}}(t)$ složka nabíjení akumulátoru ze solárního přebytku, $P_{\text{ch,grid}}(t)$ složka nabíjení akumulátoru ze sítě, $P_{\text{ch}}(t)$ celkový nabíjecí výkon, $P_{\text{dis}}(t)$ vybíjecí výkon, $\mathrm{SoC}(t)$ úroveň energie v akumulátoru na konci kroku $t$ a $P_{\text{curt}}(t)$ řízené omezení solárního výkonu (\textit{curtailment}). Úloha je řešena jako čisté lineární programování (LP) pomocí řešiče COIN-OR CBC v knihovně PuLP.
 
 	\subsection{Účelová funkce (Objective Function)}
-	Cílem optimalizace je minimalizace čistých finančních nákladů na provoz mikrogridu za horizont $H$, včetně nákladů na stárnutí akumulátoru a penalizace za zmařenou solární energii, s odečtením terminální hodnoty energie v baterii:
+	Cílem optimalizace je minimalizace čistých finančních nákladů na provoz mikrogridu za horizont $H$, včetně nákladů na stárnutí akumulátoru, penalizace za zmařenou solární energii a časové váhy pro včasné nabíjení ze sítě při záporných cenách, s odečtením terminální hodnoty energie v baterii:
 	\begin{equation}
 		\label{eq:objective}
 		\begin{split}
-			\min \sum_{t=0}^{H-1} \Big( & P_{\text{buy}}(t) \cdot C_{\text{buy}}(t) - P_{\text{sell}}(t) \cdot C_{\text{sell}}(t) \\
-			& + C_{\text{deg}} \cdot (P_{\text{ch}}(t) + P_{\text{dis}}(t)) + \epsilon \cdot P_{\text{curt}}(t) \Big) \Delta t - V_{\text{term}} \cdot \mathrm{SoC}(H-1).
+			\min \sum_{t=0}^{H-1} \Big( & P_{\text{buy}}(t) \cdot C_{\text{buy}}(t) - P_{\text{sell}}(t) \cdot C_{\text{sell}}(t) + C_{\text{deg}} \cdot \big(P_{\text{ch}}(t) + P_{\text{dis}}(t)\big) \\
+			& + \mathbb{I}_{[P_{\text{spot}}(t) < 0]} \cdot \lambda_{\text{tie}} \cdot (t + 1) \cdot P_{\text{ch,grid}}(t) + \epsilon \cdot P_{\text{curt}}(t) \Big) \Delta t - V_{\text{term}} \cdot \mathrm{SoC}(H-1).
 		\end{split}
 	\end{equation}
 	Jednotlivé parametry účelové funkce představují:
 	\begin{itemize}
 		\item $C_{\text{buy}}(t)$ -- efektivní nákupní cena elektřiny ze sítě [Kč/kWh],
 		\item $C_{\text{sell}}(t)$ -- efektivní výkupní cena elektřiny při exportu do sítě [Kč/kWh],
-		\item $C_{\text{deg}}$ -- jednotkový degradační náklad na opotřebení bateriových článků ($C_{\text{deg}} = 0{,}20\,\text{Kč/kWh}$),
-		\item $\epsilon$ -- malá numerická penalizace za nucené omezení přetoku ($\epsilon = 0{,}005\,\text{Kč/kWh}$), která zajišťuje, že curtailment nastane výhradně v situaci, kdy přebytečnou energii nelze využít ani prodat,
+		\item $C_{\text{deg}}$ -- jednotkový degradační náklad na opotřebení bateriových článků [Kč/kWh],
+		\item $\lambda_{\text{tie}}$ -- malý časový tie-breaker ($\lambda_{\text{tie}} = 10^{-4}\,\text{Kč/kWh}$) aktivovaný indikátorem $\mathbb{I}_{[P_{\text{spot}}(t) < 0]}$ při záporných spotových cenách, který v období cenových plošin vynucuje vykonání nabíjení ze sítě při nejbližší příležitosti ($t = 0$) namísto odkládání a současně zaručuje striktní preferenci bezplatného solárního nabíjení $P_{\text{ch,pv}}(t)$ před síťovým $P_{\text{ch,grid}}(t)$,
+		\item $\epsilon$ -- malá numerická penalizace za nucené omezení přetoku ($\epsilon = 0{,}005\,\text{Kč/kWh}$), která zajišťuje, že curtailment nastane výhradně v situaci, kdy přebytečnou energii nelze využít ani bez ztráty prodat,
 		\item $V_{\text{term}}$ -- terminální ocenění energie uložené v baterii na konci horizontu [Kč/kWh].
 	\end{itemize}
 
@@ -359,46 +387,69 @@
 	Pro každý časový krok $t \in \{0, \dots, H-1\}$ musí být splněny následující omezující podmínky:
 
 	\paragraph{1. Okamžitá uzlová bilance výkonu:}
-	Zákon zachování energie v mikrogridu vyžaduje rovnost mezi zdroji a spotřebiči:
+	Zákon zachování energie v mikrogridu vyžaduje rovnost mezi zdroji a spotřebiči nad konzervativními predikcemi~\eqref{eq:pv_safety}--\eqref{eq:load_safety}:
 	\begin{equation}
 		\label{eq:power_balance}
-		P_{\text{buy}}(t) + P_{\text{pv}}^{\text{pred}}(t) + P_{\text{dis}}(t) = P_{\text{load}}^{\text{pred}}(t) + P_{\text{sell}}(t) + P_{\text{ch}}(t) + P_{\text{curt}}(t).
+		P_{\text{buy}}(t) + P_{\text{pv}}^{\text{LP}}(t) + P_{\text{dis}}(t) = P_{\text{load}}^{\text{LP}}(t) + P_{\text{sell}}(t) + P_{\text{ch}}(t) + P_{\text{curt}}(t).
 	\end{equation}
 
-	\paragraph{2. Dynamika a kontinuita stavu nabití baterie:}
-	Úroveň akumulované energie v čase $t$ závisí na předchozím stavu a tocích s uvážením účinností:
+	\paragraph{2. Dekompozice nabíjení na solární a síťovou složku:}
+	Oddělení zdroje nabíjecí energie umožňuje přesně rozlišit bezplatné ukládání přebytků FVE od komerčního nákupu ze sítě:
+	\begin{align}
+		P_{\text{ch}}(t) &= P_{\text{ch,pv}}(t) + P_{\text{ch,grid}}(t), \label{eq:ch_decomp} \\
+		0 \le P_{\text{ch,pv}}(t) &\le S_{\text{pv}}^{\text{LP}}(t) = \max\big(0;\, P_{\text{pv}}^{\text{LP}}(t) - P_{\text{load}}^{\text{LP}}(t)\big), \label{eq:ch_pv_limit} \\
+		0 \le P_{\text{ch,grid}}(t) &\le P_{\text{buy}}(t). \label{eq:ch_grid_limit}
+	\end{align}
+
+	\paragraph{3. Dynamika a kontinuita stavu nabití baterie:}
+	Úroveň akumulované energie v čase $t$ závisí na předchozím stavu a tocích s uvážením účinností nabíjení $\eta_{\text{ch}}$ a vybíjení $\eta_{\text{dis}}$:
 	\begin{equation}
 		\label{eq:soc_continuity}
 		\mathrm{SoC}(t) = \mathrm{SoC}(t-1) + \eta_{\text{ch}} \cdot P_{\text{ch}}(t) \cdot \Delta t - \frac{1}{\eta_{\text{dis}}} \cdot P_{\text{dis}}(t) \cdot \Delta t,
 	\end{equation}
-	přičemž pro $t = 0$ platí $\mathrm{SoC}(-1) = \mathrm{SoC}_{\text{curr}}$. Účinnosti nabíjení a vybíjení jsou nastaveny symetricky na $\eta_{\text{ch}} = \eta_{\text{dis}} = 0{,}975$, což odpovídá celkové cyklické účinnosti bateriového systému:
-	\begin{equation}
-		\eta_{\text{rt}} = \eta_{\text{ch}} \cdot \eta_{\text{dis}} = 0{,}975 \cdot 0{,}975 \approx 0{,}9506 \quad (95{,}06\,\%).
-	\end{equation}
+	přičemž pro $t = 0$ platí $\mathrm{SoC}(-1) = \mathrm{SoC}_{\text{curr}}$ a celková cyklická účinnost bateriového systému činí $\eta_{\text{rt}} = \eta_{\text{ch}} \cdot \eta_{\text{dis}}$.
 
-	\paragraph{3. Kapacitní a výkonové limity:}
+	\paragraph{4. Kapacitní a výkonové limity:}
 	\begin{align}
 		\mathrm{SoC}_{\min} &\le \mathrm{SoC}(t) \le \mathrm{SoC}_{\max}, \label{eq:soc_limits} \\
-		0 &\le P_{\text{ch}}(t) \le P_{\text{bat}}^{\max}, \label{eq:pch_limits} \\
-		0 &\le P_{\text{dis}}(t) \le P_{\text{bat}}^{\max}, \label{eq:pdis_limits} \\
-		0 &\le P_{\text{buy}}(t) \le P_{\text{grid}}^{\max}, \label{eq:pbuy_limits} \\
-		0 &\le P_{\text{sell}}(t) \le P_{\text{grid}}^{\max}, \label{eq:psell_limits} \\
-		0 &\le P_{\text{curt}}(t) \le P_{\text{pv}}^{\text{pred}}(t), \label{eq:pcurt_limits}
+		0 \le P_{\text{ch}}(t),\, P_{\text{ch,pv}}(t),\, P_{\text{ch,grid}}(t),\, P_{\text{dis}}(t) &\le P_{\text{bat}}^{\max}, \label{eq:pch_limits} \\
+		0 \le P_{\text{buy}}(t),\, P_{\text{sell}}(t) &\le P_{\text{grid}}^{\max}, \label{eq:pbuy_limits} \\
+		0 &\le P_{\text{curt}}(t) \le P_{\text{pv}}^{\text{LP}}(t), \label{eq:pcurt_limits}
 	\end{align}
-	kde $\mathrm{SoC}_{\min} = 0{,}20 \cdot 10{,}24 = 2{,}048\,\text{kWh}$, $\mathrm{SoC}_{\max} = 10{,}24\,\text{kWh}$, $P_{\text{bat}}^{\max} = 5{,}0\,\text{kW}$ a $P_{\text{grid}}^{\max} = 10{,}0\,\text{kW}$.
+	kde meze $\mathrm{SoC}_{\min}, \mathrm{SoC}_{\max}, P_{\text{bat}}^{\max}$ a $P_{\text{grid}}^{\max}$ jsou voleny podle parametrů konkrétního bateriového úložiště, střídače a připojení.
 
-	\section{Tarifní a regulatorní model českého trhu}
+	\paragraph{5. Zákaz exportu při záporné výkupní ceně:}
+	Pokud efektivní výkupní cena klesne pod nulu ($C_{\text{sell}}(t) < 0$), řešič přímo vynucuje nulový přetok do sítě:
+	\begin{equation}
+		\label{eq:zero_export}
+		C_{\text{sell}}(t) < 0 \implies P_{\text{sell}}(t) = 0.
+	\end{equation}
+
+	\paragraph{6. Dynamická rezervace kapacity pro solární energii (Dynamic Solar Headroom Reservation):}
+	Pro každý krok $t$, v němž je predikován konzervativní solární přebytek $S_{\text{pv}}^{\text{LP}}(t) > 0{,}05\,\text{kW}$, se vypočte zbývající suma solárních přebytků v aktuálním denním solárním bloku až do nástupu nočních hodin ($h_k \in \{23, 0, 1, 2, 3, 4\}$ s $P_{\text{pv}}^{\text{LP}}(k) < 0{,}15\,\text{kW}$):
+	\begin{equation}
+		\label{eq:rem_solar}
+		E_{\text{rem,solar}}(t) = \eta_{\text{ch}} \cdot \sum_{k=t}^{k_{\text{night}}-1} S_{\text{pv}}^{\text{LP}}(k) \cdot \Delta t.
+	\end{equation}
+	Následně je stav nabití těsně před připsáním solárního nabíjení v kroku $t$ shora omezen tak, aby v akumulátoru zůstalo místo pro veškerou zbývající denní solární energii (s pojistkou $\mathrm{SoC}_{\text{curr}}$ zajišťující přípustnost úlohy i při vysokém počátečním nabití):
+	\begin{equation}
+		\label{eq:dynamic_headroom}
+		\mathrm{SoC}(t) - \eta_{\text{ch}} \cdot P_{\text{ch,pv}}(t) \cdot \Delta t \le \max\big(\mathrm{SoC}_{\text{curr}};\; \mathrm{SoC}_{\min};\; \mathrm{SoC}_{\max} - E_{\text{rem,solar}}(t)\big).
+	\end{equation}
+	Tato formulace v rámci stavového prostoru přirozeně umožňuje levné noční přednabití před ranní špičkou (pokud se energie do příchodu slunce vybije) i denní dobití v levných poledních propadech při zatažené obloze, zatímco za slunečných dnů zachovává $100\,\%$ potřebné kapacity pro bezplatnou výrobu FVE.
+
+	\section{Tarifní model a třífázové měření v ČR}
 	\label{sec:tarify}
 
-	Správná kalkulace efektivních cen je pro ekonomickou úspěšnost arbitráže zcela zásadní. V České republice je nákup i prodej na spotovém trhu zatížen asymetrickými poplatky a daněmi:
+	Správná kalkulace efektivních cen a fyzikální účtování přetoků jsou pro ekonomickou úspěšnost arbitráže zcela zásadní. V České republice je nákup i prodej na spotovém trhu zatížen asymetrickými poplatky a daněmi:
 
 	\paragraph{Efektivní nákupní cena $C_{\text{buy}}(t)$:}
-	Zahrnuje hodinovou spotovou cenu OTE $P_{\text{spot}}(t)$, regulovanou složku za distribuci, podporu obnovitelných zdrojů (POZE), systémové služby ČEPS a daň z přidané hodnoty (DPH 21\,\%):
+	Zahrnuje spotovou cenu OTE $P_{\text{spot}}(t)$, regulovanou složku za distribuci, podporu obnovitelných zdrojů (POZE), systémové služby ČEPS a daň z přidané hodnoty ($\text{DPH}$):
 	\begin{equation}
 		\label{eq:cbuy}
 		C_{\text{buy}}(t) = \big( P_{\text{spot}}(t) + \text{Fee}_{\text{import}} \big) \cdot (1 + \text{DPH}),
 	\end{equation}
-	kde distribuční poplatek $\text{Fee}_{\text{import}} = 1{,}80\,\text{Kč/kWh}$ a $\text{DPH} = 0{,}21$.
+	kde v podmínkách českého trhu typicky platí $\text{Fee}_{\text{import}} = 1{,}80\,\text{Kč/kWh}$ a $\text{DPH} = 0{,}21$.
 
 	\paragraph{Efektivní prodejní cena $C_{\text{sell}}(t)$:}
 	Při dodávce energie do sítě domácnost obdrží spotovou cenu sníženou o marži obchodníka (agregátora):
@@ -406,7 +457,14 @@
 		\label{eq:csell}
 		C_{\text{sell}}(t) = P_{\text{spot}}(t) - \text{Fee}_{\text{export}},
 	\end{equation}
-	kde srážka obchodníka činí $\text{Fee}_{\text{export}} = 0{,}45\,\text{Kč/kWh}$.
+	kde typická srážka obchodníka činí $\text{Fee}_{\text{export}} = 0{,}45\,\text{Kč/kWh}$.
+
+	\paragraph{Asymetrické a symetrické fázové měření:}
+	Vyhodnocovací vrstva modelu je parametrizovatelná pro oba režimy českého třífázového připojení. U asymetrického hybridního střídače (např. řady Fox-ESS H3 nebo moderních asymetrických jednotek), který dokáže výkon dynamicky směrovat do zatížených fází $L_1, L_2, L_3$, odpovídá výměna se sítí čisté bilanční odchylce:
+	\begin{equation}
+		\Delta P_{\text{net}} = P_{\text{load}} + P_{\text{ch}} - P_{\text{pv}} - P_{\text{dis}}, \qquad P_{\text{buy}} = \max(0, \Delta P_{\text{net}}), \quad P_{\text{sell}} = \max(0, -\Delta P_{\text{net}}).
+	\end{equation}
+	Naopak u symetrického střídače se výkon střídače $P_{\text{inv}} = P_{\text{pv}} + P_{\text{dis}} - P_{\text{ch}}$ dělí rovnoměrně na $P_{\text{inv}}/3$ do každé fáze $j \in \{1,2,3\}$ a odběr i přetok se sčítají odděleně po fázích jako $\sum_j \max(0, P_{\text{load},j} - P_{\text{inv}}/3)$ a $\sum_j \max(0, P_{\text{inv}}/3 - P_{\text{load},j})$.
 
 	\section{Teoretická odvození a matematické důkazy}
 	\label{sec:dukazy}
@@ -448,39 +506,28 @@
 	což přímo dokazuje vztah~\eqref{eq:hurdle_rate}. \hfill $\blacksquare$
 
 	\paragraph{Kvantitativní důsledek pro český trh:}
-	Dosadíme-li typické parametry: nákupní spotovou cenu $P_{\text{spot}}(t_1) = 1{,}00\,\text{Kč/kWh}$, dostaneme:
+	Pro ilustraci dosaďme typické parametry LFP akumulátoru ($\eta_{\text{rt}} = 0{,}9506$, $C_{\text{deg}} = 0{,}20\,\text{Kč/kWh}$) a nákupní spotovou cenu $P_{\text{spot}}(t_1) = 1{,}00\,\text{Kč/kWh}$:
 	\begin{equation}
 		C_{\text{buy}}(t_1) = (1{,}00 + 1{,}80) \cdot 1{,}21 = 3{,}388\,\text{Kč/kWh}.
 	\end{equation}
-	Při $\eta_{\text{rt}} = 0{,}9506$ a $C_{\text{deg}} = 0{,}20\,\text{Kč/kWh}$ činí minimální efektivní prodejní cena:
+	Minimální efektivní prodejní cena potom činí:
 	\begin{equation}
 		C_{\text{sell}}(t_2) > \frac{3{,}388}{0{,}9506} + 0{,}20 \cdot \left( 1 + \frac{1}{0{,}9506} \right) = 3{,}564 + 0{,}410 = 3{,}974\,\text{Kč/kWh}.
 	\end{equation}
-	Jelikož $P_{\text{spot}}(t_2) = C_{\text{sell}}(t_2) + \text{Fee}_{\text{export}} = 3{,}974 + 0{,}45 = 4{,}424\,\text{Kč/kWh}$, nákup za $1{,}00\,\text{Kč}$ se vyplatí prodat až při spotové ceně přesahující $4{,}42\,\text{Kč/kWh}$!
-	Tento výpočet exaktně dokazuje, proč naivní arbitráž bez Hurdle Rate v praxi generuje setrvalou finanční ztrátu.
+	Jelikož $P_{\text{spot}}(t_2) = C_{\text{sell}}(t_2) + \text{Fee}_{\text{export}} = 3{,}974 + 0{,}45 = 4{,}424\,\text{Kč/kWh}$, nákup za $1{,}00\,\text{Kč}$ se vyplatí prodat až při spotové ceně přesahující $4{,}42\,\text{Kč/kWh}$.
+	V průběžném řízení je navíc tato podmínka zobecněna pomocí dynamické průměrné ceny uložené energie $\mathrm{WACSE}$, která zohledňuje smísení nakoupené elektřiny s bezplatnou energií ze slunce.
 
-	\subsection{Vytěsnění solární energie a pravidlo Zero Grid Pre-Charge}
+	\subsection{Vytěsnění solární energie a dynamická rezervace kapacity}
 
-	\paragraph{Věta 2 (Zero Grid Pre-Charge):}
-	\textit{Nechť je předpovězen slunečný den, pro který očekávaný přebytek solární výroby nad spotřebou domu $S_{\text{pv}}^{\text{safe}}$ převyšuje volnou kapacitu baterie: $S_{\text{pv}}^{\text{safe}} \ge \mathrm{SoC}_{\max} - \mathrm{SoC}(t)$. Pak jakékoliv noční nabíjení baterie ze sítě ($P_{\text{ch}} > 0, P_{\text{buy}} > 0$) v hodinách před solárním vrcholem vede k čisté finanční ztrátě oproti nulovému nabíjení.}
+	\paragraph{Věta 2 (Dynamic Solar Headroom Reservation):}
+	\textit{Nechť v denním solárním bloku $[t, k_{\text{night}}-1]$ nastane očekávaný solární přebytek $E_{\text{rem,solar}}(t) > 0$. Omezení~\eqref{eq:dynamic_headroom} zaručuje, že žádná energie zakoupená ze sítě za cenu $C_{\text{buy}} > 0$ neblokuje kapacitu baterie pro uložení bezplatného solárního přebytku, a zároveň připouští přednabití ze sítě před nástupem výroby FVE nebo v průběhu slabých solárních intervalů.}
 
 	\paragraph{Důkaz:}
-	Každá $1\,\text{kWh}$ energie uložená do baterie ze sítě v nočních hodinách za náklad $C_{\text{buy}}^{\text{night}} > 0$ obsadí $1\,\text{kWh}$ kapacity úložiště.
-	V průběhu dne nastane situace, kdy solární panely vygenerují přebytek energie s nulovým marginálním výrobním nákladem ($C_{\text{pv}} = 0$). Protože je však kapacita baterie obsazena dříve nakoupenou elektřinou, musí být tato solární energie buď:
-	\begin{enumerate}
-		\item nuceně zmařena ($P_{\text{curt}} > 0$), což přináší finanční výnos $0\,\text{Kč}$, přičemž noční náklad $C_{\text{buy}}^{\text{night}}$ zůstal uhrazen, nebo
-		\item prodána do sítě za polední cenu $C_{\text{sell}}^{\text{day}}$.
-	\end{enumerate}
-	Vzhledem k distribučním poplatkům a DPH však platí:
+	Každá $1\,\text{kWh}$ energie uložená do akumulátoru ze sítě za náklad $C_{\text{buy}} > 0$, která by zůstala v baterii v okamžiku příchodu solárního přebytku, by obsadila $1\,\text{kWh}$ kapacity. Tím by donutila ekvivalentní solární přebytek s nulovým marginálním nákladem k prodeji za polední výkupní cenu $C_{\text{sell}}^{\text{day}}$ nebo k omezení ($P_{\text{curt}} > 0$, výnos $0\,\text{Kč}$). Vzhledem k distribučním poplatkům a DPH však pro typické ceny platí:
 	\begin{equation}
-		C_{\text{sell}}^{\text{day}} = P_{\text{spot}}^{\text{day}} - 0{,}45 < (P_{\text{spot}}^{\text{night}} + 1{,}80) \cdot 1{,}21 = C_{\text{buy}}^{\text{night}},
+		C_{\text{sell}}^{\text{day}} = P_{\text{spot}}^{\text{day}} - \text{Fee}_{\text{export}} < (P_{\text{spot}}^{\text{night}} + \text{Fee}_{\text{import}}) \cdot (1 + \text{DPH}) = C_{\text{buy}}^{\text{night}},
 	\end{equation}
-	což je v poledních hodinách slunečných dnů (kdy spotové ceny navíc klesají vlivem celostátní solární nadprodukce) splněno téměř univerzálně.
-	Přednabití ze sítě tedy vytěsnilo bezplatnou solární energii a nahradilo ji drahou energií ze sítě. Optimální strategie proto pro noční hodiny před slunečným dnem striktně stanovuje:
-	\begin{equation}
-		P_{\text{ch}}(t) \le P_{\text{pv}}^{\text{pred}}(t) \quad \forall t \in \{0, \dots, 5\},
-	\end{equation}
-	čímž je noční odběr do baterie zakázán. \hfill $\blacksquare$
+	takže vytěsnění solární energie vede k čisté finanční ztrátě. Podmínka~\eqref{eq:dynamic_headroom} v každém solárním kroku $t$ vynucuje, aby stav nabití před započtením vlastního solárního nabíjení $\eta_{\text{ch}} P_{\text{ch,pv}}(t) \Delta t$ nepřekročil hranici $\mathrm{SoC}_{\max} - E_{\text{rem,solar}}(t)$ (resp. $\mathrm{SoC}_{\min}$ při úplném naplnění z FVE). V důsledku toho se baterie ze sítě smí přednabít pouze do míry, která se před solárním blokem opět spotřebuje nebo uvolní, zatímco při slabém osvitu ($E_{\text{rem,solar}}(t) < \mathrm{SoC}_{\max} - \mathrm{SoC}_{\min}$) zůstává volná kapacita plně dostupná pro levný síťový nákup. \hfill $\blacksquare$
 
 	\subsection{Záporné ceny a eliminace ztrát (Dynamic Curtailment)}
 
@@ -489,75 +536,98 @@
 
 	\paragraph{Důkaz:}
 	V účelové funkci~\eqref{eq:objective} vystupuje člen $-P_{\text{sell}}(t) \cdot C_{\text{sell}}(t)$.
-	Je-li $C_{\text{sell}}(t) < 0$, platí $-C_{\text{sell}}(t) > 0$, a prodej do sítě tedy působí jako přímá pokuta zvyšující hodnotu minimalizované účelové funkce.
+	Je-li $C_{\text{sell}}(t) < 0$, platí $-C_{\text{sell}}(t) > 0$, a prodej do sítě tedy působí jako přímá pokuta zvyšující hodnotu minimalizované účelové funkce, přičemž podmínka~\eqref{eq:zero_export} export rovněž explicitně zakazuje.
 	Pokud je akumulátor plně nabit ($\mathrm{SoC} = \mathrm{SoC}_{\max}$), platí $P_{\text{ch}}(t) = 0$. V bilanční rovnici~\eqref{eq:power_balance} potom vystupuje přebytek:
 	\begin{equation}
-		P_{\text{pv}}^{\text{pred}}(t) - P_{\text{load}}^{\text{pred}}(t) = P_{\text{sell}}(t) + P_{\text{curt}}(t).
+		P_{\text{pv}}^{\text{LP}}(t) - P_{\text{load}}^{\text{LP}}(t) = P_{\text{sell}}(t) + P_{\text{curt}}(t).
 	\end{equation}
-	Jelikož penalizace za curtailment je nastavena na $\epsilon = 0{,}005\,\text{Kč/kWh}$, zatímco pokuta za prodej při záporné ceně činí $|C_{\text{sell}}(t)| \ge 0{,}45\,\text{Kč/kWh}$, řešič lineárního programování lineárně preferuje $P_{\text{curt}}(t)$ před $P_{\text{sell}}(t)$. Tím je zajištěno $P_{\text{sell}}(t) = 0$ bez narušení bilanční rovnosti a bez pádu řešiče do nepřípustnosti (\textit{infeasibility}). \hfill $\blacksquare$
+	Jelikož penalizace za curtailment je nastavena na $\epsilon = 0{,}005\,\text{Kč/kWh}$, zatímco ztráta z prodeje při záporné ceně činí $|C_{\text{sell}}(t)| \ge \text{Fee}_{\text{export}}$, řešič preferuje $P_{\text{curt}}(t)$ bez narušení bilanční rovnosti a bez vzniku nepřípustnosti (\textit{infeasibility}). \hfill $\blacksquare$
 
-	\section{Strategie řízení a robustnost proti nejistotě}
+	\section{Uzavřená smyčka řízení a provozní režimy}
 	\label{sec:strategie}
 
-	Pro praktické nasazení byl základní LP model rozšířen o robustní bezpečnostní vrstvy:
+	Protože reálná spotřeba domu $P_{\text{load}}^{\text{act}}$ a skutečná výroba $P_{\text{pv}}^{\text{act}}$ se od predikce mohou odchylovat, neprovádí řídicí systém slepou aplikaci plánu LP, ale převádí výstup řešiče na třístavový dispečer v uzavřené smyčce se sledováním režimu nabíjení, pojistkou hlavního jističe a dynamickou rezervací špiček.
 
-	\subsection{Konzervativní bezpečnostní diskonty předpovědí}
-	Predikce počasí i spotřeby nesou inherentní nejistotu. Aby domácnost nebyla vystavena riziku nedostatku energie při náhlém zakalení oblohy, pracuje optimalizátor s konzervativně upravenými profily:
-	\begin{align}
-		P_{\text{pv}}^{\text{safe}}(t) &= 0{,}80 \cdot P_{\text{pv}}^{\text{pred}}(t) \quad (\text{20\% bezpečnostní diskont na solární výrobu}), \\
-		P_{\text{load}}^{\text{safe}}(t) &= 1{,}15 \cdot P_{\text{load}}^{\text{pred}}(t) \quad (\text{15\% bezpečnostní přirážka na spotřebu domu}).
-	\end{align}
-	Výpočet očekávaného slunečního přebytku potom probíhá jako:
+	\subsection{Duální rezervace energie pro budoucí špičky}
+	Namísto pevných časových nebo cenových prahů analyzuje modul po každém vyřešení LP celý zbývající horizont $t \in \{1, \dots, H-1\}$ a stanovuje chráněnou rezervu energie $\mathrm{SoC}_{\text{res}} = \max(\mathrm{SoC}_{\text{res,B2G}},\, \mathrm{SoC}_{\text{res,peak}})$ ze dvou zdrojů:
+	\begin{enumerate}
+		\item \textbf{Rezerva pro budoucí komerční export B2G:} Pokud v budoucím kroku $k \ge 1$ LP plánuje export nad rámec konzervativní výroby FVE ($P_{\text{sell}}(k) > P_{\text{pv}}^{\text{LP}}(k) + 0{,}1\,\text{kW}$) a čistý výnos převyšuje aktuální nákupní cenu ($C_{\text{sell}}(k) \cdot \eta_{\text{dis}} - C_{\text{deg}} > C_{\text{buy}}(0)$):
+		\begin{equation}
+			\mathrm{SoC}_{\text{res,B2G}} = \max_{k \ge 1} \left( \frac{P_{\text{sell}}(k) - P_{\text{pv}}^{\text{LP}}(k)}{\eta_{\text{dis}}} \cdot \Delta t \right).
+		\end{equation}
+		\item \textbf{Rezerva pro drahou samospotřebu přes plánované držení (\textit{STANDBY}):} Pokud LP na aktuálním kroku $t = 0$ záměrně neplánuje nabíjení ani vybíjení ($P_{\text{ch,grid}}(0), P_{\text{ch}}(0), P_{\text{dis}}(0) \le 0{,}05\,\text{kW}$), sečte systém budoucí plánované vybíjení pro pokrytí zátěže v dražších krocích ($C_{\text{buy}}(k) > C_{\text{buy}}(0) + \Delta C_{\text{res}}$, kde $\Delta C_{\text{res}} = 0{,}50\,\text{Kč/kWh}$) až do nejbližší následující vlny nabíjení ze sítě ($P_{\text{ch,grid}}(k) > 0{,}05\,\text{kW}$):
+		\begin{equation}
+			\mathrm{SoC}_{\text{res,peak}} = \min \left( \sum_{k=1}^{k_{\text{chg}}-1} \mathbb{I}_{[C_{\text{buy}}(k) > C_{\text{buy}}(0) + \Delta C_{\text{res}}]} \cdot \frac{P_{\text{dis}}(k)}{\eta_{\text{dis}}} \cdot \Delta t;\; \mathrm{SoC}(0) - \mathrm{SoC}_{\min} \right).
+		\end{equation}
+	\end{enumerate}
+
+	\subsection{Režimy nabíjení MAX/TARGET, strop vlny a tři dispečerské režimy}
+	Pro každý krok, v němž LP naplánoval nabíjení ze sítě ($P_{\text{ch,grid}}^{\text{plan}} > 0{,}05\,\text{kW}$), vyhodnocuje dispečer příznak režimu nabíjení a cílový strop celé nabíjecí vlny:
+	\begin{itemize}
+		\item \textbf{Režim \texttt{MAX} vs. \texttt{TARGET}:} Krok je označen jako \texttt{MAX}, pokud řešič narazil na fyzikální omezení sítě nebo střídače ($P_{\text{buy}}(0) \ge P_{\text{grid}}^{\max} - 0{,}15$ nebo $P_{\text{ch}}(0) \ge P_{\text{bat}}^{\max} - 0{,}15$) případně pokud je spotová cena záporná ($P_{\text{spot}}(0) < 0$). V opačném případě (řešič záměrně odebral jen dílčí výkon) je aktivován režim \texttt{TARGET}.
+		\item \textbf{Strop nabíjecí vlny ($\mathrm{SoC}_{\text{wave}}$):} Algoritmus sleduje souvislou vlnu nabíjení ze sítě až do začátku vybíjení nebo solárního nabíjení. Pokud všechny kroky vlny narazily na limitní režim \texttt{MAX} a po vlně nenásleduje solární nabíjení, uvolní strop až na $\mathrm{SoC}_{\max}$ ($100\,\%$); jinak zachová plánované maximum vlny $\max_k \mathrm{SoC}(k)$.
+	\end{itemize}
+
+	V každém kroku $k$ se na základě výstupů LP a aktuální reálné bilance $S_{\text{pv}}^{\text{act}} = \max(0; P_{\text{pv}}^{\text{act}} - P_{\text{load}}^{\text{act}})$ a $D_{\text{load}}^{\text{act}} = \max(0; P_{\text{load}}^{\text{act}} - P_{\text{pv}}^{\text{act}})$ zvolí jeden ze tří režimů:
+	\begin{enumerate}
+		\item \textbf{Řízené nabíjení ze sítě ($P_{\text{ch,grid}}^{\text{plan}} > 0{,}05\,\text{kW}$):} Z dostupného volného výkonu přípojného bodu $P_{\text{grid}}^{\text{avail}} = \max(0;\, P_{\text{grid}}^{\max} - P_{\text{load}}^{\text{act}} + P_{\text{pv}}^{\text{act}})$ se v režimu \texttt{MAX} cílový výkon navýší na $\max(P_{\text{ch}}^{\text{plan}}, S_{\text{pv}}^{\text{act}}, P_{\text{grid}}^{\text{avail}})$, zatímco v režimu \texttt{TARGET} činí $\max(P_{\text{ch}}^{\text{plan}}, S_{\text{pv}}^{\text{act}})$. V obou režimech je skutečné nabíjení tvrdě omezeno (tzv. \textit{clamp} hlavního jističe) i stropem vlny:
+		\begin{equation}
+			P_{\text{ch}}^{\text{act}} = \min \left( P_{\text{bat}}^{\max},\; P_{\text{ch}}^{\text{target}},\; P_{\text{grid}}^{\text{avail}},\; P_{\text{ch,avail}}^{\max},\; \frac{\mathrm{SoC}_{\text{wave}} - \mathrm{SoC}_{\text{curr}}}{\eta_{\text{ch}} \cdot \Delta t} \right),
+		\end{equation}
+		čímž je zaručeno, že při náhlém zapnutí domácího spotřebiče celkový odběr ze sítě nepřekročí jistič $P_{\text{grid}}^{\max}$ a akumulátor se nepřeplní nad cíl vlny.
+		\item \textbf{Komerční export B2G ($P_{\text{sell}}^{\text{plan}} > 0{,}05\,\text{kW}$ a $P_{\text{dis}}^{\text{plan}} > 0{,}05\,\text{kW}$):} Export do sítě je v reálném čase podmíněn splněním dynamické hranice rentability vůči aktuální ceně uložené energie $\mathrm{WACSE}$:
+		\begin{equation}
+			C_{\text{sell}}(0) \ge \frac{\mathrm{WACSE}}{\eta_{\text{dis}}} + C_{\text{deg}}.
+		\end{equation}
+		Pokud je podmínka splněna, baterie se vybíjí do sítě až do plánovaného výkonu $P_{\text{dis}}^{\text{plan}}$; v opačném případě je export zablokován a baterie kryje pouze aktuální deficit domu $D_{\text{load}}^{\text{act}}$.
+		\item \textbf{Autonomní samospotřeba (\textit{Battery First}):} Při solárním přebytku se baterie nabíjí z FVE (při plné baterii se přebytek prodává, nebo při $C_{\text{sell}}(0) < 0$ omezuje). Při deficitu domu se baterie vybíjí na pokrytí spotřeby, avšak při aktivní rezervaci $\mathrm{SoC}_{\text{res}} > 0{,}05\,\text{kWh}$ smí čerpat pouze energii nad chráněnou hranicí $\mathrm{SoC}_{\min} + \mathrm{SoC}_{\text{res}}$.
+	\end{enumerate}
+
+	Po každém reálném nabíjecím kroku se dynamicky aktualizuje vážená průměrná cena akumulované energie $\mathrm{WACSE}$, přičemž energie uložená z přebytků FVE vstupuje s nulovým marginálním nákladem ($0\,\text{Kč/kWh}$) a energie ze sítě se započítává za efektivní nákupní cenu $C_{\text{buy}}(0)$:
 	\begin{equation}
-		S_{\text{pv}}^{\text{safe}} = \sum_{t=0}^{H-1} \max \left( 0{,}0; \, P_{\text{pv}}^{\text{safe}}(t) - P_{\text{load}}^{\text{safe}}(t) \right).
+		\mathrm{WACSE}_{\text{new}} = \frac{\mathrm{SoC}_{\text{curr}} \cdot \mathrm{WACSE} + E_{\text{ch,grid}} \cdot C_{\text{buy}}(0)}{\max\big(0{,}1;\; \mathrm{SoC}_{\text{curr}} + \eta_{\text{ch}} \cdot E_{\text{ch}}\big)}.
 	\end{equation}
 
-	\subsection{Adaptivní držení energie pod cenové špičky (Adaptive Peak Preservation)}
-	Během odpoledních hodin (13:00--18:00) dochází často k poklesu solární výroby. Naivní řízení v této době začne okamžitě vybíjet akumulátor na pokrytí drobných spotřebičů v domě. Algoritmus B2G monitoruje, zda v podvečerních hodinách (19:00--22:00) nenastává výrazná cenová špička ($P_{\text{spot}} \ge 6{,}00\,\text{Kč/kWh}$). Pokud ano, zablokuje předčasné vybíjení a akumulovanou energii rezervuje na večer, kdy buď pokryje vysoké odběry, nebo ji se značným ziskem vyexportuje do sítě.
-
-	\subsection{Pravidlo Battery First v reálném čase}
-	Plán vypočtený MPC představuje hodinový rámec. V subsekundovém reálném čase však v domě dochází k dynamickým spínáním spotřebičů (např. indukční deska, rychlovarná konvice). Pravidlo \textit{Battery First} funguje jako okamžitá zpětná vazba: jakýkoliv okamžitý výkonový deficit je primárně kompenzován z akumulátoru až do limitu $P_{\text{bat}}^{\max}$, čímž je zamezeno nechtěným odběrům ze sítě v drahých tarifech.
-
-	\section{Experimentální benchmarky a vyhodnocení na reálných datech}
+	\section{Experimentální ověření na historických datech}
 	\label{sec:benchmarky}
 
-	Navržený optimalizační algoritmus byl podroben rozsáhlému experimentálnímu testování na reálných datech z provozu domácí FVE za období od května 2025 do září 2026 (celkem 17 měsíců, 11\,686 hodin nepřetržitého provozu). 
+	Ačkoliv je navržený optimalizační model plně obecný, pro exaktní experimentální validaci v uzavřené smyčce byla jeho konfigurace nastavena podle reálné domácí instalace osazené hybridním střídačem a $\text{LiFePO}_4$ akumulátorem \textbf{Fox-ESS HV2600 HS10.4}. Parametry testovací konfigurace byly následující: jmenovitá kapacita $E_{\text{nom}} = 10{,}24\,\text{kWh}$, povolený rozsah $\mathrm{SoC} \in [20\,\%, 100\,\%]$ (využitelná kapacita $8{,}192\,\text{kWh}$), maximální výkon $P_{\text{bat}}^{\max} = 5{,}0\,\text{kW}$, účinnosti $\eta_{\text{ch}} = \eta_{\text{dis}} = 0{,}975$ ($\eta_{\text{rt}} \approx 95{,}06\,\%$), limit hlavního jističe $P_{\text{grid}}^{\max} = 10{,}0\,\text{kW}$, degradační náklad $C_{\text{deg}} = 0{,}20\,\text{Kč/kWh}$, bezpečnostní faktory $k_{\text{load}} = 1{,}15$ a $k_{\text{pv}} = 0{,}80$ a režim asymetrického třífázového měření.
 
-	Jako srovnávací báze (\textit{Baseline}) byla použita standardní tovární logika \textit{Self-Consumption} (naivní nabíjení při solárním přebytku, okamžité vybíjení při deficitu, neřízený export a žádná reakce na spotové ceny).
+	Vyhodnocení proběhlo na reálných provozních datech za období od května 2025 do září 2026 (celkem 17 měsíců, $10\,642$ hodin validní provozní telemetrie). Jako srovnávací báze (\textit{Naive}) slouží standardní tovární logika \textit{Self-Consumption} (nabíjení při solárním přebytku, okamžité vybíjení při deficitu a neřízený export bez reakce na spotové ceny).
 
 	\subsection{Souhrnné měsíční výsledky}
-	Tabulka~\ref{tab:benchmark_results} shrnuje dosažené energetické a ekonomické ukazatele za celé testovací období.
+	Tabulka~\ref{tab:benchmark_results} shrnuje dosažené energetické a ekonomické ukazatele za celé 17měsíční testovací období.
 
 	\begin{table}[htbp]
 		\centering
 		\small
-		\caption{Měsíční srovnání referenční strategie (Naive) a navrženého algoritmu Arbitrage B2G (reálná data květen 2025 -- září 2026)}
+		\caption{Měsíční srovnání referenční strategie (Naive) a navrženého prediktivního algoritmu B2G (reálná data květen 2025 -- září 2026, sestava Fox-ESS $10{,}24\,\text{kWh}$ / $5{,}0\,\text{kW}$)}
 		\label{tab:benchmark_results}
 		\resizebox{\textwidth}{!}{%
 		\begin{tabular}{lrrrrrrrrr}
 			\toprule
-			\textbf{Měsíc} & \textbf{Hodin} & \textbf{Výroba FVE} & \textbf{Spotřeba} & \textbf{Výsledek Naive} & \textbf{Výsledek B2G} & \textbf{Přínos B2G} & \textbf{B2G Export} & \textbf{Curtailment} & \textbf{Cykly} \\
+			\textbf{Měsíc} & \textbf{Hodin} & \textbf{Výroba FVE} & \textbf{Spotřeba} & \textbf{Výsledek Naive} & \textbf{Výsledek B2G} & \textbf{Přínos B2G} & \textbf{Nákup síť} & \textbf{Prodej síť} & \textbf{Cykly} \\
 			& [h] & [kWh] & [kWh] & [Kč] & [Kč] & [Kč] & [kWh] & [kWh] & [bat] \\
 			\midrule
-			2025-05 & 177 & 234{,}2 & 304{,}2 & -778{,}66 & -501{,}59 & \textbf{+277{,}06} & 24{,}1 & 28{,}8 & 8{,}1 \\
-			2025-06 & 720 & 716{,}9 & 694{,}0 & -1\,440{,}88 & -739{,}43 & \textbf{+701{,}45} & 126{,}4 & 92{,}5 & 24{,}2 \\
-			2025-07 & 744 & 322{,}6 & 240{,}7 & -217{,}52 & +90{,}75 & \textbf{+308{,}27} & 108{,}2 & 1{,}6 & 16{,}1 \\
-			2025-08 & 744 & 377{,}6 & 348{,}5 & -360{,}95 & -33{,}59 & \textbf{+327{,}36} & 83{,}1 & 13{,}3 & 17{,}1 \\
-			2025-09 & 720 & 223{,}9 & 219{,}1 & -285{,}72 & +37{,}81 & \textbf{+323{,}53} & 102{,}2 & 7{,}2 & 15{,}5 \\
-			2025-10 & 744 & 126{,}5 & 194{,}1 & -612{,}19 & -368{,}98 & \textbf{+243{,}21} & 6{,}4 & 0{,}0 & 5{,}7 \\
-			2025-11 & 720 & 91{,}3 & 177{,}4 & -678{,}61 & -476{,}55 & \textbf{+202{,}06} & 0{,}0 & 0{,}0 & 3{,}2 \\
-			2025-12 & 744 & 50{,}3 & 149{,}6 & -743{,}75 & -522{,}70 & \textbf{+221{,}06} & 0{,}0 & 0{,}0 & 7{,}6 \\
-			2026-01 & 744 & 43{,}0 & 135{,}2 & -730{,}90 & -516{,}67 & \textbf{+214{,}24} & 12{,}0 & 0{,}0 & 9{,}3 \\
-			2026-02 & 672 & 95{,}2 & 163{,}8 & -567{,}63 & -389{,}75 & \textbf{+177{,}88} & 2{,}3 & 0{,}0 & 7{,}5 \\
-			2026-03 & 744 & 250{,}1 & 311{,}2 & -584{,}31 & -319{,}83 & \textbf{+264{,}48} & 18{,}5 & 0{,}1 & 10{,}9 \\
-			2026-04 & 720 & 370{,}3 & 403{,}0 & -474{,}97 & +62{,}30 & \textbf{+537{,}27} & 81{,}6 & 5{,}1 & 20{,}5 \\
-			2026-05 & 744 & 382{,}4 & 395{,}2 & -527{,}48 & -105{,}76 & \textbf{+421{,}72} & 66{,}1 & 24{,}0 & 17{,}0 \\
-			2026-06 & 720 & 344{,}8 & 237{,}2 & -103{,}39 & +461{,}65 & \textbf{+565{,}04} & 146{,}5 & 6{,}2 & 19{,}4 \\
-			2026-07 & 744 & 349{,}2 & 186{,}1 & -121{,}34 & +349{,}43 & \textbf{+470{,}77} & 169{,}4 & 17{,}0 & 21{,}8 \\
-			2026-08 & 744 & 299{,}2 & 184{,}2 & -57{,}01 & +348{,}35 & \textbf{+405{,}35} & 139{,}5 & 3{,}2 & 16{,}7 \\
-			2026-09 & 541 & 186{,}3 & 169{,}1 & -231{,}51 & +124{,}40 & \textbf{+355{,}90} & 87{,}8 & 0{,}0 & 13{,}5 \\
+			2025-05 & 176 & 234{,}2 & 304{,}2 & -778{,}66 & -482{,}27 & \textbf{+296{,}38} & 124{,}1 & 17{,}9 & 7{,}0 \\
+			2025-06 & 661 & 716{,}9 & 694{,}0 & -1\,440{,}88 & -701{,}43 & \textbf{+739{,}46} & 233{,}4 & 132{,}2 & 25{,}4 \\
+			2025-07 & 738 & 322{,}6 & 240{,}7 & -217{,}52 & +126{,}54 & \textbf{+344{,}06} & 40{,}8 & 107{,}1 & 17{,}7 \\
+			2025-08 & 695 & 377{,}6 & 348{,}5 & -360{,}95 & -16{,}64 & \textbf{+344{,}32} & 99{,}9 & 100{,}5 & 18{,}8 \\
+			2025-09 & 573 & 223{,}9 & 219{,}1 & -285{,}46 & +116{,}64 & \textbf{+402{,}10} & 136{,}2 & 129{,}6 & 18{,}8 \\
+			2025-10 & 715 & 126{,}5 & 194{,}1 & -612{,}19 & -362{,}36 & \textbf{+249{,}82} & 75{,}1 & 5{,}4 & 6{,}2 \\
+			2025-11 & 681 & 91{,}3 & 177{,}4 & -678{,}61 & -476{,}55 & \textbf{+202{,}06} & 87{,}5 & 0{,}0 & 3{,}2 \\
+			2025-12 & 653 & 50{,}3 & 149{,}6 & -743{,}75 & -509{,}91 & \textbf{+233{,}84} & 103{,}8 & 0{,}5 & 9{,}5 \\
+			2026-01 & 554 & 43{,}0 & 135{,}2 & -730{,}90 & -488{,}46 & \textbf{+242{,}44} & 116{,}8 & 20{,}2 & 11{,}2 \\
+			2026-02 & 624 & 95{,}2 & 163{,}8 & -567{,}63 & -382{,}82 & \textbf{+184{,}81} & 76{,}4 & 1{,}9 & 9{,}3 \\
+			2026-03 & 648 & 250{,}1 & 311{,}2 & -584{,}31 & -122{,}72 & \textbf{+461{,}59} & 183{,}8 & 108{,}2 & 23{,}5 \\
+			2026-04 & 695 & 370{,}3 & 403{,}0 & -474{,}97 & +76{,}04 & \textbf{+551{,}01} & 168{,}4 & 116{,}4 & 24{,}2 \\
+			2026-05 & 707 & 382{,}4 & 395{,}2 & -527{,}48 & -10{,}63 & \textbf{+516{,}85} & 171{,}7 & 111{,}1 & 22{,}1 \\
+			2026-06 & 659 & 344{,}8 & 237{,}2 & -103{,}39 & +463{,}99 & \textbf{+567{,}37} & 85{,}3 & 175{,}5 & 19{,}5 \\
+			2026-07 & 726 & 349{,}2 & 186{,}1 & -121{,}34 & +342{,}40 & \textbf{+463{,}74} & 72{,}4 & 198{,}2 & 25{,}0 \\
+			2026-08 & 630 & 299{,}2 & 184{,}2 & -57{,}01 & +367{,}55 & \textbf{+424{,}55} & 56{,}6 & 150{,}6 & 19{,}0 \\
+			2026-09 & 507 & 186{,}3 & 169{,}1 & -231{,}51 & +256{,}69 & \textbf{+488{,}20} & 110{,}9 & 123{,}7 & 17{,}4 \\
 			\midrule
-			\textbf{Celkem} & \textbf{11\,686} & \textbf{4\,463{,}8} & \textbf{4\,512{,}6} & \textbf{-8\,516{,}82} & \textbf{-2\,500{,}16} & \textbf{+6\,016{,}65} & \textbf{1\,174{,}1} & \textbf{199{,}0} & \textbf{234{,}1} \\
+			\textbf{Celkem} & \textbf{10\,642} & \textbf{4\,463{,}8} & \textbf{4\,512{,}6} & \textbf{-8\,516{,}56} & \textbf{-1\,803{,}94} & \textbf{+6\,712{,}60} & \textbf{1\,943{,}1} & \textbf{1\,499{,}0} & \textbf{277{,}8} \\
 			\bottomrule
 		\end{tabular}%
 		}
@@ -567,16 +637,142 @@
 	Z naměřených a nasimulovaných dat vyplývají následující klíčové závěry:
 
 	\paragraph{1. Celkový ekonomický přínos:}
-	Zatímco referenční strategie vygenerovala za sledované období celkový náklad na energii ve výši $-8\,516{,}82\,\text{Kč}$, navržený algoritmus snížil celkový náklad na $-2\,500{,}16\,\text{Kč}$. Čistá finanční úspora činí \textbf{+6\,016{,}65\,Kč}, což představuje \textbf{snížení celkových výdajů na elektřinu o více než 70\,\%}.
+	Zatímco referenční strategie vygenerovala za sledované období celkový čistý náklad na energii ve výši $-8\,516{,}56\,\text{Kč}$, navržený optimalizační algoritmus snížil celkový náklad na $-1\,803{,}94\,\text{Kč}$. Čistá finanční úspora činí \textbf{+6\,712{,}60\,Kč}, což představuje \textbf{snížení celkových výdajů na elektřinu o $78{,}8\,\%$}.
 
 	\paragraph{2. Sezónní chování a komerční export:}
 	\begin{itemize}
-		\item \textbf{Letní měsíce (červen až srpen):} V letním období se systém stává plně ziskovým. Například v červnu 2026 dosáhl čistého měsíčního zisku $+461{,}65\,\text{Kč}$ a v červenci $+349{,}43\,\text{Kč}$ (oproti záporné bilanci u Naive). Celkově bylo v lukrativních špičkách prodáno $1\,174{,}1\,\text{kWh}$ elektřiny.
-		\item \textbf{Zimní měsíce (listopad až únor):} V zimě, kdy je výroba FVE minimální (pouhých $43{,}0\,\text{kWh}$ v lednu), se algoritmus soustředí na ochranu před nákupem ve špičkách a nákup v nejlevnějších nočních hodinách. Export do sítě je v zimě téměř nulový, protože baterie slouží výhradně pro pokrytí domácnosti. I přesto úspora v každém zimním měsíci činí přibližně $200\,\text{Kč}$.
+		\item \textbf{Letní měsíce (červen až srpen):} V letním období se systém stává plně ziskovým. Například v červnu 2026 dosáhl čistého měsíčního zisku $+463{,}99\,\text{Kč}$, v srpnu $+367{,}55\,\text{Kč}$ a v červenci $+342{,}40\,\text{Kč}$ (oproti záporné bilanci u \textit{Naive}). Za celé 17měsíční období bylo do sítě prodáno $1\,499{,}0\,\text{kWh}$ elektřiny.
+		\item \textbf{Zimní měsíce (listopad až únor):} V zimě, kdy je výroba FVE minimální (pouhých $43{,}0\,\text{kWh}$ v lednu), se algoritmus soustředí na pokrytí špičkových odběrů z levného nočního či denního nákupu a na ochranu drahých špiček pomocí duální rezervace $\mathrm{SoC}_{\text{res}}$. Export do sítě je v zimě minimální, přesto měsíční úspora činí $184{,}81$ až $242{,}44\,\text{Kč}$.
 	\end{itemize}
 
 	\paragraph{3. Šetrnost k životnosti akumulátoru:}
-	Za celých 17 měsíců provedl akumulátor pouze $234{,}1$ plných ekvivalentních cyklů, což odpovídá průměru přibližně \textbf{14{,}6 cyklu za měsíc}. Algoritmus díky podmínce Hurdle Rate neprovádí zbytečné mikrocyklování při malých cenových rozdílech. Při garantované životnosti $\ge 6000$ cyklů použitých článků $\text{LiFePO}_4$ představuje toto tempo opotřebení teoretickou životnost přesahující 30 let, což potvrzuje vysokou šetrnost a ekonomickou udržitelnost navrženého řešení.
+	Za $10\,642$ validních provozních hodin (přibližně $14{,}6$ ekvivalentních měsíců plného provozu) provedl akumulátor pouze $277{,}8$ plných ekvivalentních cyklů, což odpovídá průměru přibližně \textbf{16{,}3 cyklu na kalendářní měsíc}. Díky podmínce \textit{Hurdle Rate} a dynamické kontrole $\mathrm{WACSE}$ algoritmus neprovádí zbytečné mikrocyklování při malých cenových rozdílech. Při garantované životnosti $\ge 6000$ cyklů použitých článků $\text{LiFePO}_4$ představuje toto tempo opotřebení teoretickou životnost přesahující 30 let, což potvrzuje vysokou šetrnost a ekonomickou udržitelnost navrženého řešení.
+
+
+	\chapter{Systém pro vzdálený monitoring a řízení v reálném čase}
+	\label{chap:realtime}
+
+	Zatímco předchozí kapitola~\ref{chap:optimalizator} se zaměřila na matematickou formulaci optimalizačního jádra a jeho validaci na historických hodinových datech, tato kapitola popisuje návrh, implementaci a provoz autonomního subsystému reálného času (\texttt{real\_time/}). Subsystém převádí stejný univerzální optimalizační algoritmus do nepřetržitého provozu na jednodeskovém počítači Raspberry Pi v prostředí Technické univerzity v Liberci, kde zpracovává živou telemetrii ze střídače prostřednictvím protokolu MQTT, integruje externí předpovědi cen a počasí v 15minutovém rozlišení, archivuje data do optimalizované databáze SQLite a poskytuje přehledné webové rozhraní pro monitoring a diagnostiku.
+
+	\section{Konfigurace a nasazení na cílový hardware}
+	\label{sec:rt_konfigurace}
+
+	Aby byl systém přenositelný mezi různými instalacemi FVE bez zásahu do zdrojového kódu, jsou veškeré hardwarové, tarifní, síťové a bezpečnostní parametry centralizovány v modulu \texttt{config.py} a při startu automaticky načítány z lokálního souboru proměnných prostředí \texttt{.env}. Pro aktuální produkční nasazení je systém nakonfigurován pro třífázovou sestavu \textbf{Deye 10\,kW / 30\,kWh} s instalovaným výkonem fotovoltaických panelů $10\,\text{kWp}$.
+
+	\begin{table}[htbp]
+		\centering
+		\small
+		\caption{Konfigurační parametry produkčního subsystému reálného času (sestava Deye 10\,kW / 30\,kWh)}
+		\label{tab:rt_config}
+		\resizebox{\textwidth}{!}{%
+		\begin{tabular}{lll}
+			\toprule
+			\textbf{Parametr} & \textbf{Výchozí hodnota} & \textbf{Význam v systému} \\
+			\midrule
+			\texttt{BATTERY\_CAPACITY\_KWH} & $30{,}0\,\text{kWh}$ & Jmenovitá kapacita akumulátoru \\
+			\texttt{BATTERY\_POWER\_MAX\_KW} & $10{,}0\,\text{kW}$ & Maximální trvalý výkon nabíjení i vybíjení \\
+			\texttt{PV\_CAPACITY\_KWP} & $10{,}0\,\text{kWp}$ & Špičkový instalovaný výkon pole FVE \\
+			\texttt{PV\_PERFORMANCE\_RATIO} & $0{,}82$ & Celkový součinitel ztrát FVE (\textit{Performance Ratio}) \\
+			\texttt{GRID\_LIMIT\_KW} & $10{,}0\,\text{kW}$ & Limit výkonu v přípojném bodě (hlavní jistič) \\
+			\texttt{SOC\_MIN} / \texttt{SOC\_MAX} & $0{,}20$ / $1{,}00$ & Provozní meze stavu nabití ($20\,\%$--$100\,\%$) \\
+			\texttt{EFFICIENCY\_CHARGE} / \texttt{DIS} & $0{,}975$ / $0{,}975$ & Účinnosti konverze ($\eta_{\text{rt}} \approx 95{,}06\,\%$) \\
+			\texttt{FORECAST\_LOAD\_SAFETY\_FACTOR} & $1{,}15$ & Bezpečnostní rezerva predikce spotřeby ($+15\,\%$) \\
+			\texttt{FORECAST\_PV\_SAFETY\_FACTOR} & $0{,}80$ & Konzervativní diskont predikce výroby FVE ($-20\,\%$) \\
+			\texttt{WATCHDOG\_TIMEOUT\_SEC} & $330\,\text{s}$ & Časový limit pro detekci výpadku telemetrie \\
+			\texttt{MAX\_DB\_SIZE\_BYTES} & $800\,\text{MB}$ & Disková kvóta databáze SQLite (FIFO retence) \\
+			\bottomrule
+		\end{tabular}%
+		}
+	\end{table}
+
+	Provoz na Raspberry Pi zajišťují obslužné skripty (\texttt{start.sh}, \texttt{stop.sh}, \texttt{restart.sh}), které oddělují proces sběru telemetrie (\texttt{mqtt\_service.py}) a proces webového serveru (\texttt{visualizer\_realtime.py}). Oba procesy sdílejí tentýž databázový soubor bez vzájemného blokování a při aktualizaci kódu zůstávají lokální konfigurace (\texttt{.env}) i perzistentní úložiště (\texttt{data/telemetry.db}) nedotčeny.
+
+	\section{Komunikační architektura MQTT a zpracování telemetrie}
+	\label{sec:rt_mqtt}
+
+	Jádrem sběru dat a řízení v reálném čase je démon \texttt{MQTTRealtimeService} (\texttt{mqtt\_service.py}) postavený na knihovně \texttt{paho-mqtt} s úrovní spolehlivosti doručení $\mathrm{QoS} = 1$ a dobou udržení spojení \texttt{keepalive} $= 60\,\text{s}$. Démon se připojuje ke kampanovému MQTT brokeru TUL (\texttt{cassandra2.tul.cz:1883}, s možností autentizace přes \texttt{MQTT\_USERNAME} a \texttt{MQTT\_PASSWORD}) a odebírá příchozí telemetrii z definovaného tématu (výchozí \texttt{FVE/Maly\_TX}, pro konkrétní objekty přepsatelné v \texttt{.env}).
+
+	\subsection{Formát zpráv a normalizace vstupů}
+	Každá příchozí zpráva ve formátu JSON nese časové razítko (\texttt{Date}, \texttt{Time}), okamžitou spotřebu domu (\texttt{P\_HOME}), výkon fotovoltaiky (\texttt{P\_PV}), aktuální spotovou cenu (\texttt{PRICE\_CZK}) a stav nabití hlášený střídačem (\texttt{SoC}). Démon zprávu bezpečně parsuje pod zámkem vlákna (\texttt{threading.Lock}), normalizuje znaménkovou konvenci zátěže ($P_{\text{home}} = |\texttt{P\_HOME}|$, $P_{\text{pv}} = \max(0;\, \texttt{P\_PV})$) a po vyhodnocení řídicího kroku publikuje na odchozí téma (\texttt{FVE/Simulated\_RX}) český řídicí příkaz ve struktuře JSON obsahující pole \texttt{prikaz}, \texttt{vykon\_w}, \texttt{duvod}, \texttt{sim\_soc}, \texttt{omezeno\_w} a \texttt{cas}.
+
+	\subsection{Kompenzace časového rozptylu (jitteru) a obnova po výpadku}
+	V reálné IoT komunikaci nepřicházejí telemetrické pakety s dokonale konstantní periodou (typický interval činí $30\,\text{s}$ nebo $120\,\text{s}$ s nepravidelným síťovým zpožděním). Pro zachování přesné energetické bilance implementuje služba stavovou validaci časových rozestupů $\Delta t = t_{\text{pkt}} - t_{\text{prev}}$:
+	\begin{itemize}
+		\item \textbf{Filtrace duplicit a šumu ($\Delta t \in [0;\, 15\,\text{s}]$):} Pakety přicházející rychleji než \texttt{MIN\_VALID\_STEP\_SEC} $= 15\,\text{s}$ jsou vyhodnoceny jako duplicitní přeposílání a zahozeny.
+		\item \textbf{Odmítnutí zastaralých paketů ($\Delta t < 0$):} Opožděné zprávy ze síťové vyrovnávací paměti s časovým razítkem starším než poslední zpracovaný stav jsou ignorovány, aby nedošlo k narušení kauzality časové řady.
+		\item \textbf{Dynamická integrace energie ($\Delta t \in (15\,\text{s};\, 3600\,\text{s}]$):} Do fyzikálního modelu baterie a finanční bilance vstupuje skutečně naměřený časový krok $\Delta t_h = \Delta t / 3600$ [h], nikoliv pevně zafixovaná konstanta. Tím je zajištěna přesná integrace energie i při proměnlivé kadenci paketů.
+		\item \textbf{Studený start a dlouhodobý výpadek ($\Delta t > 3600\,\text{s}$):} Při prvním spuštění služby nebo po výpadku spojení delším než $1\,\text{hodinu}$ (\texttt{MAX\_VALID\_STEP\_SEC}) systém automaticky zarovná simulovaný stav nabití (\texttt{sim\_soc}) podle reálného stavu akumulátoru ze střídače (\texttt{real\_soc}) a zaznamená událost \texttt{RECOVERY\_REALIGN}.
+	\end{itemize}
+
+	\subsection{Mechanismus Watchdog a bezpečnostní režim (Failsafe)}
+	Pro zajištění provozní bezpečnosti při výpadku komunikace běží na pozadí samostatné monitorovací vlákno (\texttt{\_watchdog\_loop}), které každé $2\,\text{sekundy}$ kontroluje čas uplynulý od posledního validního telemetrického paketu. Překročí-li prodleva hranici \texttt{WATCHDOG\_TIMEOUT\_SEC} $= 330\,\text{s}$ (přibližně $5{,}5\,\text{minuty}$), démon:
+	\begin{enumerate}
+		\item sestaví a odešle do střídače bezpečný záložní příkaz \textit{Pokrytí spotřeby domu} s cílovým výkonem $0\,\text{W}$ a důvodem \textit{Bezpečnostní režim: ztráta telemetrie (> 5 min)},
+		\item vyvolá obnovení MQTT spojení (\texttt{reconnect()}),
+		\item zapíše varovnou událost \texttt{WATCHDOG\_FAILSAFE} do databázové tabulky systémových událostí; po obnovení přenosu pak stav automaticky zruší a zaznamená \texttt{WATCHDOG\_CLEAR}.
+	\end{enumerate}
+	Pro lokální ověřování bez připojení k živému brokeru disponuje démon rovněž simulačním režimem \texttt{--mock}, který generuje realistické denní profily spotřeby, osvitu a spotových cen.
+
+	\section{Databázová vrstva SQLite, režim WAL a správa úložiště}
+	\label{sec:rt_databaze}
+
+	Perzistence provozních dat, stavů baterie i systémové diagnostiky je řešena v modulu \texttt{database.py} nad relační databází SQLite (\texttt{data/telemetry.db}). Volba lokální souborové databáze bez externího databázového serveru minimalizuje nároky na paměť RAM a zjednodušuje údržbu na Raspberry Pi, přičemž souběžný přístup více procesů řeší konfigurace žurnálu.
+
+	\subsection{Konfigurace souběžného přístupu v režimu WAL}
+	Při každém otevření připojení (\texttt{get\_db\_connection}) nastavuje systém parametry:
+	\begin{itemize}
+		\item \texttt{PRAGMA journal\_mode = WAL;} -- režim \textit{Write-Ahead Logging} odděluje zápisy do samostatného souboru \texttt{.db-wal}, takže webový dashboard i plánovač mohou provádět rychlé dotazy čtení současně se zápisy MQTT démona bez vzájemného zamykání (\textit{readers do not block writers}),
+		\item \texttt{PRAGMA synchronous = NORMAL;} -- optimalizuje počet synchronizačních operací na SD kartu při zachování konzistence transakcí v režimu WAL,
+		\item \texttt{PRAGMA busy\_timeout = 10000;} (a aplikační \texttt{timeout = 15.0\,s}) -- zabraňuje chybám uzamčení při krátkodobých špičkách zápisu.
+	\end{itemize}
+
+	\subsection{Relační schéma databáze a indexace}
+	Databázové schéma inicializované funkcí \texttt{init\_db} sestává ze tří tabulek:
+	\begin{enumerate}
+		\item \textbf{\texttt{telemetry\_ticks}:} Hlavní časová řada uchovávající každý validovaný řídicí tik. Obsahuje sloupce \texttt{id} (primární klíč \texttt{AUTOINCREMENT}), \texttt{timestamp} (ISO-8601), \texttt{date\_str} (\texttt{DD.MM.RRRR}), \texttt{time\_str}, \texttt{dt\_seconds}, tržní a výkonové veličiny (\texttt{price\_czk}, \texttt{p\_home\_w}, \texttt{p\_pv\_w}, \texttt{p\_grid\_w}, \texttt{p\_bat\_w}), stavy nabití (\texttt{real\_soc}, \texttt{sim\_soc}), vydaný příkaz (\texttt{command}, \texttt{power\_w}, \texttt{reason}), ekonomický výsledek kroku (\texttt{profit\_step\_czk}) a hodnotu přetoku či omezení (\texttt{omezeno\_w}). Pro zpětnou kompatibilitu se staršími databázemi probíhá při startu automatická idempotentní migrace sloupce \texttt{omezeno\_w} pomocí \texttt{PRAGMA table\_info} a \texttt{ALTER TABLE}. Nad sloupci \texttt{timestamp} a \texttt{date\_str} jsou vytvořeny B-stromové indexy (\texttt{idx\_telemetry\_timestamp}, \texttt{idx\_telemetry\_date\_str}), které zrychlují denní filtrování a výběr dostupných dnů pod $15\,\text{ms}$.
+		\item \textbf{\texttt{system\_state}:} Tabulka typu klíč--hodnota (\texttt{key}, \texttt{value}, \texttt{updated\_at}) sloužící k atomickému ukládání trvalých stavů \texttt{sim\_soc} a \texttt{last\_packet\_timestamp} pomocí klauzule \texttt{ON CONFLICT(key) DO UPDATE}. Díky tomu přežívá stav baterie i případný restart služby.
+		\item \textbf{\texttt{system\_events}:} Auditní deník provozních a chybových událostí (\texttt{timestamp}, \texttt{level}, \texttt{event\_type}, \texttt{message}), do něhož se ukládají události připojení a odpojení MQTT, zásahy Watchdogu (\texttt{WATCHDOG\_FAILSAFE}, \texttt{WATCHDOG\_CLEAR}) a resynchronizace stavu po výpadcích.
+	\end{enumerate}
+
+	\subsection{Hodinová agregace pro ML predikci a disková kvóta FIFO}
+	Pro pravidelné dotrénovávání predikčního ML modelu poskytuje databázová vrstva funkci \texttt{get\_hourly\_telemetry\_history(hours=168)}. Ta načte nedávné záznamy z \texttt{telemetry\_ticks}, přepočte okamžité výkony pomocí skutečných \texttt{dt\_seconds} na energii v jednotlivých krocích ($E = P \cdot \Delta t_h / 1000$) a agreguje je do přesných hodinových bloků. Neúplné okrajové nebo právě probíhající hodiny se součtem $\sum \Delta t_h < 0{,}75\,\text{h}$ jsou automaticky vyloučeny (pokud jsou k dispozici plné hodinové bloky), aby částečné hodiny nezkreslovaly regresi domácí zátěže.
+
+	K ochraně omezeného úložiště na Raspberry Pi hlídá funkce \texttt{enforce\_db\_size\_limit} při startu součet velikostí \texttt{telemetry.db} a žurnálu \texttt{telemetry.db-wal}. Jakmile velikost překročí hranici \texttt{MAX\_DB\_SIZE\_BYTES} $= 800\,\text{MB}$, dojde k automatickému odstranění $50\,000$ nejstarších řádků z tabulky \texttt{telemetry\_ticks} (princip FIFO) a k okamžitému uvolnění místa zkrácením žurnálu příkazem \texttt{PRAGMA wal\_checkpoint(TRUNCATE)}.
+
+	\section{Integrace externích dat a 15minutový dispečer MPC}
+	\label{sec:rt_mpc}
+
+	Nasazení optimalizačního jádra do živého provozu vyžaduje propojení s aktuálními tržními a meteorologickými daty a přechod na jemnou 15minutovou časovou mřížku evropského trhu OTE ($\Delta t = 0{,}25\,\text{h}$, až $96$ slotů za $24\,\text{hodin}$):
+
+	\begin{itemize}
+		\item \textbf{Spotové ceny OTE ČR (\texttt{price\_fetcher.py}):} Modul \texttt{SpotPriceFetcher} stahuje 15minutové a hodinové ceny pro dnešek i zítřek z rozhraní Spotovky.cz API v2 (zítřejší aukce je publikována denně kolem $13{:}15\,\text{CET}$) se záložním zdrojem Fraunhofer Energy-Charts (\texttt{api.energy-charts.info}). Data jsou cachována po dobu $30\,\text{minut}$ (s automatickým vynucením obnovy po $13{:}00$, pokud ještě chybí zítřejší ceny) a převzorkována na přesnou 15minutovou mřížku metodou \textit{forward-fill}.
+		\item \textbf{Předpověď solárního osvitu (\texttt{weather\_fetcher.py}):} Modul \texttt{SolarWeatherFetcher} získává z Open-Meteo hodinovou předpověď globálního ozáření ($\mathrm{GHI}$), přímého ozáření ($\mathrm{DNI}$), teploty okolí $T_{\text{amb}}$ a oblačnosti pro GPS souřadnice instalace (cache $90\,\text{minut}$). Fyzikální převod na očekávaný AC výkon FVE zohledňuje ohřev panelů $T_{\text{cell}} = T_{\text{amb}} + 0{,}03 \cdot \mathrm{GHI}$ a teplotní koeficient $-0{,}38\,\%/\text{K}$:
+		\begin{equation}
+			P_{\text{pv}}^{\text{est}} = P_{\text{pv}}^{\text{inst}} \cdot \frac{\mathrm{GHI}}{1000} \cdot \mathrm{PR} \cdot \mathrm{clamp}\big(1 - 0{,}0038 \cdot (T_{\text{cell}} - 25{,}0);\; 0{,}70;\; 1{,}05\big),
+		\end{equation}
+		načež jsou hodinové body plynule časově interpolovány na 15minutové sloty. Před optimalizací se vektor cen a vektor výroby sladí vnitřním spojením nad časovou značkou (\texttt{inner merge}).
+	\end{itemize}
+
+	\subsection{Řízení v reálném čase, předčasné přepočty a sledování \texttt{omezeno\_w}}
+	V každém příchozím tikovém kroku řídicí smyčka (\texttt{controller.py} + \texttt{battery\_sim.py}) převádí 15minutový plán na okamžitý příkaz pro střídač:
+	\begin{enumerate}
+		\item \textbf{Událostně řízené přepočty MPC:} Optimalizace probíhá standardně jednou za hodinu, ale okamžitě se přepočítá od aktuálního 15minutového slotu, jakmile je předčasně dosaženo cílového nabití vlny nebo $100\,\%$ $\mathrm{SoC}$ (\texttt{\_replan\_needed}), případně na hranici 15minutového slotu po skončení navýšeného nabíjení (\textit{boost}), aby se plánovaný a reálný stav nabití znovu synchronizovaly.
+		\item \textbf{Plynulé omezení výkonu před limitem (\textit{Taper}):} Při přibližování ke stropu nabíjecí vlny nebo k horní mezi $\mathrm{SoC}_{\max}$ omezí regulátor cílový výkon s přesností na délku aktuálního tiku $\Delta t_h$ tak, aby nedošlo k přebití baterie.
+		\item \textbf{Sledování \texttt{omezeno\_w}:} Fyzikální model (\texttt{battery\_sim.py}) v každém kroku eviduje nejen zmařené přetoky při záporných výkupních cenách ($C_{\text{sell}} < 0$) nebo překročení limitu sítě $P_{\text{grid}}^{\max}$, ale také nevyužitou solární nadvýrobu prodávanou do sítě při již plně nabité baterii (\textit{Prodej do sítě}), což uživateli dává přesný přehled o potenciálu další optimalizace.
+	\end{enumerate}
+
+	\section{Webové rozhraní pro monitoring a diagnostiku}
+	\label{sec:rt_web}
+
+	Pro vzdálený dohled nad provozem byl v modulu \texttt{visualizer\_realtime.py} vytvořen lehký vícevláknový HTTP server (\texttt{ThreadingHTTPServer} na portu \texttt{8501}) bez závislosti na těžkých webových frameworcích. Server poskytuje jednostránkovou aplikaci vykreslující interaktivní časové grafy přímo pomocí hardwarově akcelerovaného \textbf{HTML5 Canvas} při $60\,\text{FPS}$, což umožňuje plynulé přepínání dnů, přibližování a zobrazení detailů na zařízeních s omezeným výpočetním výkonem.
+
+	Backend vystavuje sadu REST API koncových bodů využívajících vektorizované výpočty v knihovně NumPy:
+	\begin{itemize}
+		\item \texttt{GET /api/meta} -- vrací hardwarovou konfiguraci z \texttt{.env}, nastavení MQTT brokeru a seznam dostupných kalendářních dnů uložených v databázi,
+		\item \texttt{GET /api/live} -- poskytuje okamžitou diagnostiku stavu spojení na základě stáří posledního paketu (\textit{ONLINE} do $150\,\text{s}$, \textit{ZPOŽDĚNÍ} do $330\,\text{s}$, \textit{OFFLINE / Failsafe} nad $330\,\text{s}$) a aktuální zaplnění databázové kvóty v MB a procentech,
+		\item \texttt{GET /api/day?date=RRRR-MM-DD} -- vrací denní souhrnné KPI (čistý zisk, spotřeba, výroba FVE, nákup, export B2G, přetoky \texttt{omezeno}, počet cyklů), časové řady pro Canvas graf včetně automatické detekce výpadků telemetrie delších než $600\,\text{s}$ (přerušení křivky v mezerách) a tabulku posledních $20$ řídicích příkazů,
+		\item \texttt{GET /api/tomorrow} -- na vyžádání vypočítá (s 5minutovou mezipamětí) 15minutový optimalizační plán na zítřejší den (nebo na zbytek dnešního dne před $13{:}15\,\text{CET}$); stejný výpočet je dostupný i z příkazové řady přes skript \texttt{plan\_tomorrow.py}.
+	\end{itemize}
 
 
 	% ==========================================================================
@@ -597,13 +793,18 @@
 	Přiložené médium obsahuje kompletní zdrojové kódy vyvinutého systému:
 	\dirtree{%
 		.1 SolarEnergyOptimizer/.
-		.2 src/ \DTcomment{Původní simulační moduly a historický optimalizátor}.
+		.2 src/ \DTcomment{Simulační moduly pro validaci a benchmarky na historických datech}.
 		.2 real\_time/ \DTcomment{Produkční služba reálného času}.
-		.3 config.py \DTcomment{Kalibrace hardwaru a tarify}.
-		.3 lp\_optimizer.py \DTcomment{LP optimalizační model PuLP CBC}.
-		.3 controller.py \DTcomment{Řídicí logika a Battery First}.
-		.3 mqtt\_service.py \DTcomment{MQTT démon s hlídacím psem (Watchdog)}.
-		.3 visualizer\_realtime.py \DTcomment{Webový dashboard Streamlit}.
+		.3 config.py \DTcomment{Parametrizace hardwaru, tarify a konstanty z .env}.
+		.3 database.py \DTcomment{Správa SQLite v režimu WAL, indexace a FIFO kvóta}.
+		.3 price\_fetcher.py \DTcomment{Stahování 15min spotových cen OTE ČR}.
+		.3 weather\_fetcher.py \DTcomment{Předpověď osvitu Open-Meteo a výpočet výkonu FVE}.
+		.3 lp\_optimizer.py \DTcomment{LP optimalizační model (PuLP CBC) a ML predikce}.
+		.3 battery\_sim.py \DTcomment{Fyzikální model akumulátoru, tarify a sledování omezení}.
+		.3 controller.py \DTcomment{Uzavřená smyčka řízení, přepočty MPC a režimy}.
+		.3 mqtt\_service.py \DTcomment{MQTT démon s kompenzací jitteru a Watchdogem}.
+		.3 visualizer\_realtime.py \DTcomment{Webový dashboard (ThreadingHTTPServer + HTML5 Canvas)}.
+		.3 plan\_tomorrow.py \DTcomment{CLI nástroj pro výpočet 15min plánu na další den}.
 		.2 tests/ \DTcomment{Automatické jednotkové a integrační testy}.
 		.2 bachelors\ thesis/ \DTcomment{Zdrojové texty bakalářské práce v \LaTeX u}.
 	}

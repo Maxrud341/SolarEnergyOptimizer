@@ -703,6 +703,42 @@ def test_standby_reserves_soc_across_slots_for_higher_price_cover_home_peak():
     assert sched[(17, 0)].command == CzechCommand.COVER_HOME
 
 
+def test_visualizer_plan_starts_at_current_hour_with_chart_data(monkeypatch):
+    """Verify /api/tomorrow plan starts from the current hour (HH:00) and exposes chart series fields."""
+    import pandas as pd
+    import real_time.visualizer_realtime as vis
+
+    now = dt.datetime.now()
+    cur_hour = now.replace(minute=0, second=0, microsecond=0)
+    slots = [cur_hour + dt.timedelta(minutes=15 * i) for i in range(16)]
+
+    mock_prices = pd.DataFrame({"start": slots, "price_czk_kwh": [2.0] * 8 + [9.0] * 8})
+    mock_pv = pd.DataFrame({
+        "start": slots,
+        "pv_forecast_kw": [1.5] * 16,
+        "cloud_pct": [25.0] * 16,
+        "temp_c": [12.0] * 16,
+    })
+
+    monkeypatch.setattr("real_time.price_fetcher.SpotPriceFetcher.get_price_vector_15min", lambda self, start_dt=None, hours=24: mock_prices)
+    monkeypatch.setattr("real_time.weather_fetcher.SolarWeatherFetcher.get_pv_forecast_vector_15min", lambda self, start_dt=None, hours=24: mock_pv)
+    monkeypatch.setattr("real_time.database.load_sim_soc", lambda default=20.0: 55.0)
+    monkeypatch.setattr(vis, "get_hourly_telemetry_history", lambda hours=168: pd.DataFrame())
+
+    payload = vis.compute_tomorrow_plan_payload(force=True)
+    assert payload["available"] is True
+    assert payload["hour_key"] == cur_hour.strftime("%Y-%m-%d-%H")
+    assert payload["start_soc_pct"] == 55.0
+    assert len(payload["rows"]) == 16
+    assert payload["rows"][0]["time"] == cur_hour.strftime("%H:%M")
+    assert "planned_ch_kw" in payload["rows"][0]
+    assert "planned_dis_kw" in payload["rows"][0]
+    assert "soc_pct" in payload["rows"][0]
+    assert "id=\"cv-plan\"" in vis.DASHBOARD_HTML
+    assert "drawPlanChart" in vis.DASHBOARD_HTML
+
+
+
 
 
 
